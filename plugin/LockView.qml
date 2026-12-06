@@ -15,12 +15,16 @@ Item {
   property bool fingerprintConfigured: false
   property bool fingerprintUnavailable: false
   property bool authenticatingPassword: false
+  // PAM asked something after the password (Service.qml): the field takes
+  // the answer, in the clear when PAM says so, with the prompt as placeholder.
   property bool awaitingResponse: false
-  property bool responseVisible: false
-  property string conversationMessage: ""
   property string promptMessage: ""
-  property string warningMessage: ""
+  property bool responseVisible: false
+  // What PAM said without asking, under the field.
+  property string conversationMessage: ""
   property bool conversationError: false
+  // A setup problem found after locking (Service.qml); shown, never a reason to unlock.
+  property string warningMessage: ""
   property string failureMessage: ""
   property int failedAttempts: 0
   property bool inputEnabled: true
@@ -29,7 +33,7 @@ Item {
   property bool syncingPasswordText: false
   property bool viewReady: false
 
-  readonly property string placeholderText: authenticatingPassword ? (awaitingResponse ? "Enter response" : Commons.I18n.t("lock.checking")) : "Press Enter to sign in"
+  readonly property string placeholderText: Commons.I18n.t("lock.enterPassword")
   readonly property int fieldWidth: 381
   readonly property int fieldHeight: 67
   readonly property int outlineThickness: 3
@@ -44,7 +48,9 @@ Item {
   readonly property real passwordDotScale: dotMetrics.advanceWidth > 0
     ? Math.min(1, (passwordInput.width - 4) / dotMetrics.advanceWidth)
     : 1
-  readonly property bool showPasswordCursor: inputEnabled && awaitingResponse && failureMessage.length === 0
+  readonly property bool answering: !authenticatingPassword || awaitingResponse
+  readonly property bool masked: !(awaitingResponse && responseVisible)
+  readonly property bool showPasswordCursor: inputEnabled && answering && failureMessage.length === 0
   readonly property bool errorState: failureMessage.length > 0
   readonly property var inputBorderSpec: errorState
     ? Border.surfaceSpec("lock", "border-error", Commons.Color.lock.borderError, root.outlineThickness, "border-alpha")
@@ -54,10 +60,10 @@ Item {
   readonly property bool video: Util.isVideoPath(root.backgroundPath)
 
   signal submitPassword(string password)
-  signal passwordTextEdited(string password)
-  signal clearFailureRequested()
   signal cancelRequested()
   signal recoveryRequested()
+  signal passwordTextEdited(string password)
+  signal clearFailureRequested()
   signal wakeRequested()
 
   function forcePasswordFocus() {
@@ -83,14 +89,13 @@ Item {
     syncingPasswordText = false
   }
 
-  // The field loses focus while a password is checked (it is disabled then),
-  // and forcing focus onto it would not stick until the check ends.
+  // The field stays enabled but read-only while PAM works on an answer, so
+  // Escape still reaches it to cancel.
   function restorePasswordFocus() {
     if (inputEnabled && passwordInput.enabled && !passwordInput.activeFocus) forcePasswordFocus()
   }
 
   onPasswordTextChanged: syncPasswordText()
-  onAwaitingResponseChanged: Qt.callLater(forcePasswordFocus)
   // Shake on a wrong password, not on initial construction or reset to 0.
   onFailedAttemptsChanged: {
     if (!viewReady) return
@@ -103,6 +108,9 @@ Item {
   }
   onInputEnabledChanged: {
     if (inputEnabled) Qt.callLater(forcePasswordFocus)
+  }
+  onAwaitingResponseChanged: {
+    if (awaitingResponse) Qt.callLater(restorePasswordFocus)
   }
 
   // A VT switch, which the NVIDIA driver forces around every suspend, takes the
@@ -204,16 +212,16 @@ Item {
         activeFocusOnPress: true
         clip: true
         enabled: root.inputEnabled
-        readOnly: !root.awaitingResponse
-        echoMode: root.responseVisible ? TextInput.Normal : TextInput.Password
+        readOnly: !root.answering
+        echoMode: root.masked ? TextInput.Password : TextInput.Normal
         passwordCharacter: "\u25CF"
         passwordMaskDelay: 0
         color: Commons.Color.lock.text
         selectionColor: Commons.Color.lock.selection
         selectedTextColor: Commons.Color.lock.text
         font.family: Style.font.family
-        font.pixelSize: text.length > 0 && !root.responseVisible ? Math.max(1, Math.floor(root.passwordDotFontSize * root.passwordDotScale)) : root.fieldFontSize
-        font.letterSpacing: text.length > 0 && !root.responseVisible ? root.passwordDotLetterSpacing * root.passwordDotScale : 0
+        font.pixelSize: text.length > 0 && root.masked ? Math.max(1, Math.floor(root.passwordDotFontSize * root.passwordDotScale)) : root.fieldFontSize
+        font.letterSpacing: text.length > 0 && root.masked ? root.passwordDotLetterSpacing * root.passwordDotScale : 0
         cursorVisible: activeFocus && root.showPasswordCursor && text.length > 0
         cursorDelegate: Rectangle {
           width: 2
@@ -230,9 +238,11 @@ Item {
         }
 
         onAccepted: {
+          if (!root.answering) return
           var submitted = root.passwordText
           root.passwordTextEdited("")
-          root.submitPassword(submitted)
+          // PAM may ask for Enter alone (touch your key, then press Enter).
+          if (submitted.length > 0 || root.awaitingResponse) root.submitPassword(submitted)
         }
 
         Keys.onPressed: function(event) {
@@ -245,11 +255,10 @@ Item {
             root.passwordTextEdited("")
             root.recoveryRequested()
             event.accepted = true
-          } else if (event.key === Qt.Key_Escape) {
-            root.passwordTextEdited("")
+          } else if (event.key === Qt.Key_Escape && root.authenticatingPassword && passwordInput.text.length === 0) {
             root.cancelRequested()
             event.accepted = true
-          } else if (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U) {
+          } else if (event.key === Qt.Key_Escape || (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U)) {
             root.passwordTextEdited("")
             event.accepted = true
           }
@@ -259,9 +268,9 @@ Item {
       Text {
         textFormat: Text.PlainText
         anchors.fill: passwordInput
-        text: root.failureMessage.length > 0 ? root.failureMessage : root.placeholderText
+        text: root.awaitingResponse ? root.promptMessage : (root.authenticatingPassword ? Commons.I18n.t("lock.checking") : (root.failureMessage.length > 0 ? root.failureMessage : root.placeholderText))
         visible: passwordInput.text.length === 0
-        color: root.authenticatingPassword ? Commons.Color.lock.text : (root.failureMessage.length > 0 ? Commons.Color.lock.textError : Commons.Color.lock.placeholder)
+        color: root.awaitingResponse ? Commons.Color.lock.placeholder : (root.authenticatingPassword ? Commons.Color.lock.text : (root.failureMessage.length > 0 ? Commons.Color.lock.textError : Commons.Color.lock.placeholder))
         font.family: Style.font.family
         font.pixelSize: root.fieldFontSize
         font.italic: !root.authenticatingPassword && root.failureMessage.length > 0
@@ -292,86 +301,17 @@ Item {
       }
     }
 
-    Flickable {
-      id: promptPanel
-      anchors.bottom: inputField.top
-      anchors.bottomMargin: 20
-      anchors.horizontalCenter: inputField.horizontalCenter
-      width: Math.min(root.width - 48, 720)
-      height: Math.min(promptText.implicitHeight, root.height * 0.25)
-      contentHeight: promptText.height
-      clip: true
-      Text {
-        id: promptText
-        width: parent.width
-        text: root.promptMessage
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        color: Commons.Color.lock.text
-        font.family: Style.font.family
-        font.pixelSize: root.fieldFontSize
-        horizontalAlignment: Text.AlignHCenter
-      }
-    }
-
-    Flickable {
-      anchors.bottom: promptPanel.top
-      anchors.bottomMargin: 16
-      anchors.horizontalCenter: inputField.horizontalCenter
-      width: Math.min(root.width - 48, 720)
-      height: Math.min(conversationText.implicitHeight, root.height * 0.35, Math.max(0, promptPanel.y - 32))
-      contentHeight: conversationText.height
-      clip: true
-      visible: root.conversationMessage.length > 0
-      Text {
-        id: conversationText
-        width: parent.width
-        text: root.conversationMessage
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        color: root.conversationError ? Commons.Color.lock.textError : Commons.Color.lock.text
-        font.family: Style.font.family
-        font.pixelSize: root.fieldFontSize
-        horizontalAlignment: Text.AlignHCenter
-      }
-    }
-
-    Text {
-      anchors.top: inputField.bottom
-      anchors.topMargin: 20
-      anchors.horizontalCenter: inputField.horizontalCenter
-      text: "Cancel (Esc)"
-      textFormat: Text.PlainText
-      visible: root.authenticatingPassword
-      color: Commons.Color.lock.text
-      font.family: Style.font.family
-      font.pixelSize: root.fieldFontSize
-      MouseArea { anchors.fill: parent; onClicked: root.cancelRequested() }
-    }
-
-    Text {
-      anchors.top: inputField.bottom
-      anchors.topMargin: root.fingerprintConfigured && root.fingerprintUnavailable ? 64 : 20
-      anchors.horizontalCenter: inputField.horizontalCenter
-      text: "Reset work PIN (Ctrl+R)"
-      textFormat: Text.PlainText
-      visible: !root.authenticatingPassword && root.inputEnabled
-      color: Commons.Color.lock.text
-      font.family: Style.font.family
-      font.pixelSize: root.fieldFontSize
-      MouseArea { anchors.fill: parent; onClicked: root.recoveryRequested() }
-    }
-
     // The crossed-out icon has no meaning to a user who has never seen it — it
     // is not intuitive that it signals a broken reader — so the words carry the
     // explanation and the icon only reinforces it.
     Text {
+      id: fingerprintUnavailableNotice
       objectName: "fingerprintUnavailableNotice"
       textFormat: Text.PlainText
       anchors.top: inputField.bottom
       anchors.topMargin: 18
       anchors.horizontalCenter: inputField.horizontalCenter
-      visible: root.fingerprintConfigured && root.fingerprintUnavailable && !root.authenticatingPassword
+      visible: root.fingerprintConfigured && root.fingerprintUnavailable
       text: Commons.I18n.t("lock.fingerprintUnavailable")
       color: Commons.Color.lock.textError
       font.family: Style.font.family
@@ -380,7 +320,48 @@ Item {
       horizontalAlignment: Text.AlignHCenter
     }
 
+    // What PAM said without asking: touch your key, the number to match on
+    // your phone, why it refused.
     Text {
+      id: conversationMessage
+      objectName: "conversationMessage"
+      textFormat: Text.PlainText
+      anchors.top: fingerprintUnavailableNotice.visible ? fingerprintUnavailableNotice.bottom : inputField.bottom
+      anchors.topMargin: 18
+      anchors.horizontalCenter: inputField.horizontalCenter
+      width: Math.min(implicitWidth, parent.width - 80, root.fieldWidth * 2)
+      visible: root.conversationMessage.length > 0
+      text: root.conversationMessage
+      color: root.conversationError ? Commons.Color.lock.textError : Commons.Color.lock.text
+      font.family: Style.font.family
+      font.pixelSize: Style.font.heading
+      wrapMode: Text.Wrap
+      maximumLineCount: 6
+      elide: Text.ElideRight
+      horizontalAlignment: Text.AlignHCenter
+    }
+
+    // The work account's PIN reset, or how to stop what is running.
+    Text {
+      objectName: "lockAction"
+      textFormat: Text.PlainText
+      anchors.top: conversationMessage.visible ? conversationMessage.bottom
+        : (fingerprintUnavailableNotice.visible ? fingerprintUnavailableNotice.bottom : inputField.bottom)
+      anchors.topMargin: 18
+      anchors.horizontalCenter: inputField.horizontalCenter
+      visible: root.inputEnabled
+      text: root.authenticatingPassword ? "Cancel (Esc)" : "Reset work PIN (Ctrl+R)"
+      color: Commons.Color.lock.placeholder
+      font.family: Style.font.family
+      font.pixelSize: Style.font.heading
+      MouseArea {
+        anchors.fill: parent
+        onClicked: root.authenticatingPassword ? root.cancelRequested() : root.recoveryRequested()
+      }
+    }
+
+    Text {
+      objectName: "lockWarning"
       anchors.bottom: parent.bottom
       anchors.bottomMargin: 48
       anchors.horizontalCenter: parent.horizontalCenter

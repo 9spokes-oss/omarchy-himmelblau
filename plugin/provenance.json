@@ -10,12 +10,17 @@
     "lock-manifest.json": "58af8610a79045dfc09b541a5c2fdfd2e8886624549a49114ba424b4833cc546"
   },
   "patches": {
-    "lock-conversation.patch": "c7070a2d9cbfa5070025f962172149936e75abe4aff41fb8d0ae179f3dfff31c",
-    "lock-view.patch": "1a98cf43a6423b672a80c5e9647747ac057d9483a9cd10b8247ee22da1b4883a"
+    "lock-omarchy-conversation.patch": "cf278c34ef10343cfa23c4587677a94a81b78f50d3b4465c79bfe627687ebc44",
+    "lock-conversation.patch": "7ca68e2263e2e33f8a83f83d6d37bb201d77af16afb63e91c89fce7e1d4b5ac6",
+    "lock-view.patch": "baee8dcabf210022414386715b992bc8297c2c0481ff93c3c4381aa722be588a"
+  },
+  "omarchy_conversation_sha256": {
+    "Service.qml": "df806b161c9ad9ebef496185c7bdec1deccddaaeaff304ce92de856b63db9729",
+    "LockView.qml": "7f6401d1dbbe85d2d5ecdd87cf7dc9e55516d709ea43c032baeb930801271f0d"
   },
   "generated_sha256": {
-    "plugin/Service.qml": "1d03464617dbb8a094c5184b03f299bf63f23510535628fcca36e183d3d46cc3",
-    "plugin/LockView.qml": "2b50140bfc51312eb97e1bd7277704494ad749c0dd3a66f5c3d129ae914488d4",
+    "plugin/Service.qml": "5e5f14a0ea793106be9a055b9f6777ca68ec970a9b808efaba45f973b730cfde",
+    "plugin/LockView.qml": "3c5f09475f9e7c94d8223fd295af756dd27a156fa720d18ee01d83752677a294",
     "plugin/FingerprintModel.js": "6684762de3e3b88445a165344a9093e8faedb0647137199f16ffd1861db6f87c",
     "plugin/poster.sh": "4941c8ae143a0ed0b226a6c54e1f94cbdd5937907cc01d0d0866c0cf34d916df",
     "plugin/LICENSE": "c9d4e8860cd7799a02e3dd574556afd4a3740aa340eb645134dc4c78a59b441c"

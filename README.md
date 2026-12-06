@@ -255,14 +255,25 @@ remove credentials, undo a PIN change or delete tenant objects.
 
 ## Lock and PIN recovery
 
-Press Enter to begin authentication, then answer each displayed prompt. Secret inputs
-are masked and informational instructions remain visible. Escape cancels and leaves
-the screen locked. **Reset work PIN** (`Ctrl+R`) starts the configured account's
-recovery flow; it cannot itself unlock the desktop. A failed or cancelled reset starts
-a 30 s backoff, doubling up to 15 min. The locker keeps this in memory and clears it
-on unlock or successful reset, and displays the remaining wait. An unanswered
-lock-screen input prompt is cancelled after 60 s without user activity. Silent
-MFA/network waits use backend timeouts and are not cancelled by this prompt timer.
+Type the Hello PIN (or a local account's password) and press Enter: it answers PAM's
+first secret prompt. Anything PAM asks after that (a new PIN, a one-time code) is asked
+in the field in turn, with PAM's prompt as the placeholder, masked unless PAM says
+otherwise; what it says without asking (the number to enter in Authenticator, why it
+refused) shows below the field. Once such a message has shown, the typed PIN answers
+nothing after it, so it can't be sent as a new PIN. Escape cancels an attempt without
+counting a failure and leaves the screen locked.
+
+**Reset work PIN** (`Ctrl+R`, or click it) starts the configured account's recovery
+flow; it cannot itself unlock the desktop. A failed or cancelled reset starts a 30 s
+backoff, doubling up to 15 min. The locker keeps this in memory and clears it on unlock
+or successful reset, and displays the remaining wait. An unanswered prompt is cancelled
+after 60 s without user activity. Silent MFA/network waits use backend timeouts and are
+not cancelled by this prompt timer.
+
+The conversation handling is Omarchy's own proposed change (its `pam-conversation`
+branch, `assets/lock-omarchy-conversation.patch`); the clone adds the reset, its backoff,
+the prompt timeout, the setup check and the companion's PAM service on top
+(`assets/lock-conversation.patch`, `assets/lock-view.patch`).
 
 The locker helper is unprivileged, accepts no alternate user/service argument, and
 binds its current UID to the root-managed configured UPN. It requires successful PAM

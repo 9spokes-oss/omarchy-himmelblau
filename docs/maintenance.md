@@ -41,7 +41,10 @@ What 4.6 changed and what carried over:
   `/etc/nsswitch.conf` over Himmelblau's entries. `setup` refuses and `doctor`
   reports it.
 - **The lock clone** is regenerated from v4.6.0's `shell/plugins/lock`
-  (`1b37ae97a9c2f52ed8ad156182f6b6505175d10e`).
+  (`1b37ae97a9c2f52ed8ad156182f6b6505175d10e`, the same tree as the tag): Omarchy's
+  `pam-conversation` change first (its commit `86340095b`), then the clone's own
+  features. The companion checks only that Omarchy's installed lock files are
+  v4.6.0's.
 - **OpenSSL.** 4.6 ships OpenSSL 4.1. A Himmelblau package linked against OpenSSL 3
   loads only with Arch's `openssl-3` compatibility package, which the lab had.
 

@@ -738,8 +738,8 @@ def setup(domain, user, admin=False):
     lock = read(LOCK)
     if lock is None:
         raise Error('Missing Omarchy lock source')
-    patch_source('lock-conversation', lock)
-    patch_source('lock-view', read(LOCK.parent / 'LockView.qml') or b'')
+    supported_source_hash('lock-conversation', lock)
+    supported_source_hash('lock-view', read(LOCK.parent / 'LockView.qml') or b'')
     add(CONFIG, managed_config(read(CONFIG), domain, user), 0o644)
     if admin:
         if read(SUDOERS) is not None:
@@ -1277,8 +1277,8 @@ def repair():
                 repairs.append((path, desired_pam, entry['mode'], *owner()))
                 continue
         raise Error(f'Repair refuses unsupported managed drift: {path}')
-    patch_source('lock-conversation', read(LOCK) or b'')
-    patch_source('lock-view', read(LOCK.parent / 'LockView.qml') or b'')
+    supported_source_hash('lock-conversation', read(LOCK) or b'')
+    supported_source_hash('lock-view', read(LOCK.parent / 'LockView.qml') or b'')
     if upgrade:
         system_auth_entry(state).update(restore=record['data'], restore_mode=record['mode'],
                                         restore_uid=record['uid'], restore_gid=record['gid'])
@@ -1327,8 +1327,8 @@ def upgrade():
         # repair cannot run on another version's state: nothing here may be fixed in place.
         raise Error('\n'.join([*issues, f'Upgrade needs the {state["version"]} setup '
                                           'unchanged; run rollback, then setup']))
-    patch_source('lock-conversation', read(LOCK) or b'')
-    patch_source('lock-view', read(LOCK.parent / 'LockView.qml') or b'')
+    supported_source_hash('lock-conversation', read(LOCK) or b'')
+    supported_source_hash('lock-view', read(LOCK.parent / 'LockView.qml') or b'')
     auth = system_auth_entry(state)
     # Outputs that may change between releases, and what this release writes for each.
     pinned = {PAM: ('lock-pam', patch_source('lock-pam', stock_pam()))}

@@ -864,7 +864,7 @@ class CompanionTest(unittest.TestCase):
         self.assertEqual(m.LOCK.read_bytes(), self.before[m.LOCK])  # packaged QML untouched
         self.assertEqual(m.STOCK_PAM.read_bytes(), self.before[m.STOCK_PAM])
         self.assertIn(b'pam_himmelblau.so', m.PAM.read_bytes())
-        self.assertIn(b'config: \"omarchy-himmelblau-lock-password\"', m.patch_source('lock-conversation', self.before[m.LOCK]))
+        self.assertIn(b'"omarchy-himmelblau-lock-password"', (ROOT / 'plugin/Service.qml').read_bytes())
         self.assertEqual(m.STATE.stat().st_mode & 0o777, 0o600)
         self.assertEqual(m.STATE.parent.stat().st_mode & 0o777, 0o700)
         self.assertFalse(m.SUDOERS.exists())

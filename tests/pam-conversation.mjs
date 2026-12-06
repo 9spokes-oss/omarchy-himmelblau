@@ -1,40 +1,51 @@
 import assert from 'node:assert/strict';
-import { loadFunctions, patchedFixture } from './qml-functions.mjs';
+import { readFileSync } from 'node:fs';
+import { loadFunctions } from './qml-functions.mjs';
 
-const service = patchedFixture('Service.qml', 'lock-conversation.patch');
-const handlerSource = service
-  .replace('onAwaitingPasswordResponseChanged:', 'function promptStateChanged()')
+// The generated clone (plugin/generate.py --check keeps it equal to the fixtures and
+// patches): Omarchy's pam-conversation change, then the clone's own features.
+const service = readFileSync(new URL('../plugin/Service.qml', import.meta.url), 'utf8');
+const view = readFileSync(new URL('../plugin/LockView.qml', import.meta.url), 'utf8');
+
+// QML handlers as plain functions.
+const passwordPamBlock = service.indexOf('id: passwordPam');
+assert.ok(passwordPamBlock > 0);
+const handlerSource = (service.slice(0, passwordPamBlock)
+  + service.slice(passwordPamBlock)
+    .replace('onCompleted: function(result) {', 'function passwordCompleted(result) {')
+    .replace('onError: function(error) {', 'function passwordError(error) {'))
+  .replace('onAwaitingResponseChanged:', 'function promptStateChanged()')
   .replace('onAuthenticatingPasswordChanged:', 'function authenticationStateChanged()')
-  .replace(/(id: conversationIdleTimer[\s\S]*?)onTriggered:/, '$1function idlePromptTriggered()');
-const view = patchedFixture('LockView.qml', 'lock-view.patch');
+  .replace(/(id: conversationIdleTimer[\s\S]*?)onTriggered:/, '$1function idlePromptTriggered()')
+  .replace(/(id: heldMessage[\s\S]*?)onTriggered: \{/, '$1function heldTriggered() { var message = heldMessage.message;');
 
-const CONVERSATION_FUNCTIONS = [
-  'currentPasswordAttempt', 'clearPasswordPrompt', 'submitPassword', 'handlePasswordMessage',
-  'addPasswordNotice', 'settlePasswordAttempt', 'handlePasswordFailure', 'cancelPasswordAttempt',
-  'completePasswordAttempt', 'beginPinRecovery', 'currentPinRecovery', 'handlePinRecoveryLine',
-  'stopPinRecovery', 'escalatePinRecoveryStop', 'finishPinRecovery', 'currentlyLocked',
-  'resetAuthenticationState', 'finishUnlock', 'promptStateChanged', 'authenticationStateChanged', 'idlePromptTriggered',
-  'passwordPamService',
+const FUNCTIONS = [
+  'submitPassword', 'respondToPasswordPrompt', 'handlePasswordMessage', 'answerPrompt', 'clearPrompt',
+  'clearConversation', 'cancelPasswordAttempt', 'handlePasswordFailure', 'beginPinRecovery',
+  'currentPinRecovery', 'handlePinRecoveryLine', 'stopPinRecovery', 'escalatePinRecoveryStop',
+  'finishPinRecovery', 'currentlyLocked', 'resetAuthenticationState', 'finishUnlock', 'promptStateChanged',
+  'authenticationStateChanged', 'idlePromptTriggered', 'heldTriggered', 'passwordPamService',
+  'passwordCompleted', 'passwordError',
 ];
 
 function stoppedTimer() {
   return { running: false, restart() { this.running = true; }, stop() { this.running = false; } };
 }
 
-// A locked lock service with fake PamContext and PIN helper factories.
+// A locked lock service with a stand-in PamContext, held-message Timer and PIN helper factory.
 function harness() {
   const state = {
     lockRequested: true,
     passwordPamConfigured: true,
     pinRecoveryAvailable: true,
     authenticatingPassword: false,
-    passwordPam: null,
-    passwordAttempt: 0,
-    awaitingPasswordResponse: false,
-    passwordResponseVisible: false,
-    passwordPrompt: '',
-    passwordNotices: [],
-    passwordMessageIsError: false,
+    enteredPassword: '',
+    pendingPassword: '',
+    awaitingResponse: false,
+    promptMessage: '',
+    responseVisible: false,
+    conversationMessage: '',
+    conversationError: false,
     pinRecovery: null,
     recoveringPIN: false,
     recoveryAttempt: 0,
@@ -42,19 +53,18 @@ function harness() {
     pinRecoverySignal: 15,
     recoveryBackoffMs: 0,
     recoveryRetryAtMs: 0,
-    enteredPassword: '',
     failureMessage: '',
     failedAttempts: 0,
+    lockWarning: '',
     now: 1e6,
     unlocks: 0,
-    contexts: [],
     sessionLock: { locked: true, secure: true },
     fingerprintPam: { active: false },
     pinRecoveryStopTimer: stoppedTimer(),
     conversationIdleTimer: stoppedTimer(),
     armBlankTimer() {},
     syncSessionLocked() {},
-    PamResult: { Success: 0 },
+    PamResult: { Success: 0, Failed: 1 },
     I18n: { t() { return { arg(n) { return `failed ${n}`; } }; }, formatNumber(n) { return n; } },
     runWake() {},
     logEvent(event) { if (event === 'unlocked') state.unlocks++; },
@@ -65,40 +75,35 @@ function harness() {
     'fingerprintRecheckTimer', 'fingerprintRetryTimer', 'fingerprintReachTimer', 'fingerprintResumeTimer']) {
     state[name] = stoppedTimer();
   }
-  state.passwordPamFactory = {
-    createObject(parent, properties) {
-      const context = {
-        ...properties,
-        active: false,
-        responseRequired: false,
-        responseVisible: false,
-        message: '',
-        messageIsError: false,
-        replies: [],
-        start() { this.active = true; return true; },
-        respond(response) { this.replies.push(response); },
-        abort() {
-          this.active = false;
-          state.completePasswordAttempt(this, this.attemptId, 0);
-          state.handlePasswordFailure(this, this.attemptId);
-        },
-        destroy() { this.destroyed = true; },
-        prompt(message, visible = false) {
-          Object.assign(this, { message, responseRequired: true, responseVisible: visible, messageIsError: false });
-          state.handlePasswordMessage(this, this.attemptId);
-        },
-        info(message, error = false) {
-          Object.assign(this, { message, responseRequired: false, messageIsError: error });
-          state.handlePasswordMessage(this, this.attemptId);
-        },
-        complete(result) {
-          this.active = false;
-          state.completePasswordAttempt(this, this.attemptId, result);
-        },
-      };
-      state.contexts.push(context);
-      return context;
+  state.heldMessage = {
+    running: false,
+    message: '',
+    restart() { this.running = true; },
+    stop() { this.running = false; },
+    triggered() { this.running = false; state.heldTriggered(); },
+  };
+  state.passwordPam = {
+    active: false,
+    responseRequired: false,
+    responseVisible: false,
+    message: '',
+    messageIsError: false,
+    replies: [],
+    starts: 0,
+    startResult: true,
+    start() { this.starts++; this.active = this.startResult; return this.startResult; },
+    respond(response) { this.replies.push(response); this.responseRequired = false; },
+    // The worst case: an abort that still reports a result and an error.
+    abort() { this.active = false; state.passwordCompleted(0); state.passwordError('aborted'); },
+    say(message, error = false) {
+      Object.assign(this, { message, messageIsError: error, responseRequired: false });
+      state.handlePasswordMessage();
     },
+    ask(message, visible = false) {
+      Object.assign(this, { message, messageIsError: false, responseRequired: true, responseVisible: visible });
+      state.handlePasswordMessage();
+    },
+    complete(result) { this.active = false; state.passwordCompleted(result); },
   };
   state.pinRecoveryFactory = {
     createObject(parent, properties) {
@@ -121,10 +126,9 @@ function harness() {
       };
     },
   };
-  loadFunctions(handlerSource, CONVERSATION_FUNCTIONS, state);
-  // Model QML change signals using the actual source handlers, including synchronous
-  // notification when a response or PAM message clears a pending prompt.
-  for (const [property, handler] of [['awaitingPasswordResponse', 'promptStateChanged'],
+  loadFunctions(handlerSource, FUNCTIONS, state);
+  // QML change signals, through the real handlers.
+  for (const [property, handler] of [['awaitingResponse', 'promptStateChanged'],
     ['authenticatingPassword', 'authenticationStateChanged']]) {
     let value = state[property];
     Object.defineProperty(state, property, {
@@ -135,175 +139,184 @@ function harness() {
   return state;
 }
 
-let s, c, next, recovery;
+let s, pam, recovery;
 
-// The idle field only starts a conversation; each prompt gets one fresh answer.
+// The typed PIN answers PAM's first secret prompt; what PAM says just before it
+// ("use your PIN") is about that answer and never shows.
 s = harness();
-s.submitPassword('must-not-silently-discard');
-assert.equal(s.contexts.length, 0);
+pam = s.passwordPam;
 s.submitPassword('');
-c = s.passwordPam;
-assert.equal(c.config, 'omarchy-himmelblau-lock-password');
-assert.equal(c.replies.length, 0);
-c.prompt('PIN:');
-assert.equal(s.awaitingPasswordResponse, true);
-assert.equal(s.passwordResponseVisible, false);
-s.submitPassword(''); // A stray Enter on a hidden prompt would be a faillock failure.
-assert.equal(c.replies.length, 0);
-assert.equal(s.awaitingPasswordResponse, true);
-s.enteredPassword = 'dummy-pin';
-s.submitPassword(s.enteredPassword);
-assert.deepEqual(c.replies, ['dummy-pin']);
-assert.equal(s.enteredPassword, '');
-s.submitPassword('must-not-replay'); // Quickshell keeps responseRequired true.
-assert.equal(c.replies.length, 1);
-c.complete(0);
-assert.equal(s.unlocks, 1);
-
-// Password, MFA notices, visible prompts (empty answers allowed), OTP.
-s = harness();
-s.submitPassword('');
-c = s.passwordPam;
-c.prompt('Password:');
-s.submitPassword('dummy-password');
-c.info('Enter number 42 in Microsoft Authenticator');
-assert.ok(s.passwordNotices.includes('Enter number 42 in Microsoft Authenticator'));
-for (let i = 0; i < 20; i++) c.info('Waiting for approval');
-assert.equal(c.replies.length, 1);
-assert.equal(s.awaitingPasswordResponse, false);
-c.prompt('Continue?', true);
-s.submitPassword('');
-c.prompt('One-time code:', true);
-assert.equal(s.passwordResponseVisible, true);
-s.submitPassword('dummy-otp');
-assert.deepEqual(c.replies, ['dummy-password', '', 'dummy-otp']);
-assert.equal(s.unlocks, 0);
-c.complete(0);
-assert.equal(s.unlocks, 1);
-
-// PIN enrollment failure, late callbacks, cancel and retry.
-s = harness();
-s.submitPassword('');
-c = s.passwordPam;
-for (const prompt of ['New PIN:', 'Confirm PIN:']) {
-  c.prompt(prompt);
-  assert.equal(s.enteredPassword, '');
-  assert.equal(s.passwordResponseVisible, false);
-  s.submitPassword('dummy-new-pin');
-}
-assert.deepEqual(c.replies, ['dummy-new-pin', 'dummy-new-pin']);
-c.info('PIN enrollment failed', true);
-assert.equal(s.passwordMessageIsError, true);
-c.complete(1);
-assert.equal(s.unlocks, 0);
-assert.equal(s.failedAttempts, 1);
-c.complete(0);
-assert.equal(s.unlocks, 0);
-s.handlePasswordFailure(c, c.attemptId);
-assert.equal(s.failedAttempts, 1);
-s.submitPassword('');
-next = s.passwordPam;
-assert.notEqual(next, c);
-c.prompt('stale');
-c.complete(0);
-assert.equal(s.passwordPam, next);
-assert.equal(s.unlocks, 0);
-next.prompt('PIN:');
-s.cancelPasswordAttempt();
-assert.equal(s.passwordPam, null);
-assert.equal(s.enteredPassword, '');
-assert.equal(s.passwordNotices.length, 0);
-assert.equal(s.unlocks, 0);
-assert.equal(s.failedAttempts, 1);
-s.submitPassword('');
-const last = s.passwordPam;
-next.complete(0);
-assert.equal(s.passwordPam, last);
-assert.equal(s.unlocks, 0);
-last.prompt('PIN:');
+assert.equal(pam.starts, 0); // An empty field starts nothing.
 s.submitPassword('dummy-pin');
-last.complete(0);
+assert.equal(pam.starts, 1);
+pam.say('Use the Linux Hello PIN for this device.');
+assert.equal(s.conversationMessage, '');
+pam.ask('PIN: ');
+assert.deepEqual(pam.replies, ['dummy-pin']);
+assert.equal(s.heldMessage.running, false);
+assert.equal(s.conversationMessage, '');
+assert.equal(s.awaitingResponse, false);
+pam.complete(0);
 assert.equal(s.unlocks, 1);
 
-// Fingerprint success: finishUnlock cancels the password attempt before abort callbacks.
+// A first Entra sign-in: once a held message shows, the typed password expires, so
+// it can never be sent as the new PIN.
 s = harness();
+pam = s.passwordPam;
+s.submitPassword('dummy-password');
+pam.say('Open your Authenticator app, and enter the number 76.');
+assert.equal(s.conversationMessage, '');
+s.heldMessage.triggered();
+assert.equal(s.conversationMessage, 'Open your Authenticator app, and enter the number 76.');
+assert.equal(s.pendingPassword, '');
+pam.say('Set up a PIN');
+pam.ask('New PIN: ');
+assert.deepEqual(pam.replies, []);
+assert.equal(s.awaitingResponse, true);
+assert.equal(s.promptMessage, 'New PIN:');
+assert.equal(s.responseVisible, false);
+assert.equal(s.conversationMessage, 'Set up a PIN');
+s.submitPassword('dummy-new-pin');
+s.submitPassword('must-not-replay'); // Quickshell keeps responseRequired until PAM moves on.
+assert.deepEqual(pam.replies, ['dummy-new-pin']);
+pam.ask('Confirm PIN: ');
+s.submitPassword('dummy-new-pin');
+assert.deepEqual(pam.replies, ['dummy-new-pin', 'dummy-new-pin']);
+pam.complete(0);
+assert.equal(s.unlocks, 1);
+
+// A held message shows before a prompt the password doesn't answer; a visible prompt
+// is answered in the clear, an empty answer included.
+s = harness();
+pam = s.passwordPam;
+s.submitPassword('dummy-password');
+pam.say('Number: 76');
+pam.ask('Continue? ', true);
+assert.equal(s.conversationMessage, 'Number: 76');
+assert.equal(s.responseVisible, true);
 s.submitPassword('');
-c = s.passwordPam;
-c.prompt('PIN:');
+assert.deepEqual(pam.replies, ['']);
+
+// Password, then a one-time code asked in the field.
+s = harness();
+pam = s.passwordPam;
+s.submitPassword('dummy-password');
+pam.ask('Password: ');
+pam.ask('One-time code: ');
+assert.equal(s.awaitingResponse, true);
+assert.equal(s.promptMessage, 'One-time code:');
+s.submitPassword('424242');
+assert.deepEqual(pam.replies, ['dummy-password', '424242']);
+assert.equal(s.awaitingResponse, false);
+
+// Errors show at once; a failure keeps what PAM said was wrong, drops the rest, counts.
+s = harness();
+pam = s.passwordPam;
+s.submitPassword('dummy-password');
+pam.say('Your account is locked.', true);
+assert.equal(s.conversationMessage, 'Your account is locked.');
+assert.equal(s.conversationError, true);
+pam.complete(1);
+assert.equal(s.conversationMessage, 'Your account is locked.');
+assert.equal(s.failedAttempts, 1);
+assert.equal(s.unlocks, 0);
+s = harness();
+pam = s.passwordPam;
+s.submitPassword('dummy-password');
+pam.ask('Password: ');
+pam.say('Approve the sign-in on your phone.');
+pam.complete(1);
+assert.equal(s.conversationMessage, '');
+assert.equal(s.failedAttempts, 1);
+
+// Escape while PAM works drops the attempt: no failure, no message, and a late
+// success from the aborted attempt never unlocks.
+s = harness();
+pam = s.passwordPam;
+s.submitPassword('dummy-password');
+pam.ask('Password: ');
+pam.say('Approve the sign-in on your phone.');
+s.cancelPasswordAttempt();
+assert.equal(s.authenticatingPassword, false);
+assert.equal(pam.active, false);
+assert.equal(s.failedAttempts, 0);
+assert.equal(s.conversationMessage, '');
+pam.complete(0);
+assert.equal(s.unlocks, 0);
+s.submitPassword('dummy-pin');
+pam.ask('PIN: ');
+pam.complete(0);
+assert.equal(s.unlocks, 1);
+
+// Fingerprint success while a password attempt waits: one unlock, no failure.
+s = harness();
+pam = s.passwordPam;
+s.submitPassword('dummy-password');
+pam.ask('Password: ');
+pam.ask('One-time code: ');
 s.finishUnlock();
 assert.equal(s.unlocks, 1);
-assert.equal(c.destroyed, true);
-assert.equal(s.passwordPam, null);
-assert.equal(s.enteredPassword, '');
-c.complete(0);
-c.prompt('late');
-assert.equal(s.unlocks, 1);
 assert.equal(s.failedAttempts, 0);
-s.lockRequested = true;
-s.sessionLock.locked = true;
-s.submitPassword('');
-next = s.passwordPam;
-c.complete(0);
-assert.equal(s.passwordPam, next);
+assert.equal(s.awaitingResponse, false);
+pam.complete(0);
 assert.equal(s.unlocks, 1);
 
-// Allocation or start failure settles without unlocking.
+// A PAM start failure counts as a failure and never unlocks.
 s = harness();
-s.passwordPamFactory.createObject = () => null;
-s.submitPassword('');
-assert.equal(s.unlocks, 0);
+s.passwordPam.startResult = false;
+s.submitPassword('dummy-password');
 assert.equal(s.failedAttempts, 1);
 assert.equal(s.authenticatingPassword, false);
-s = harness();
-const create = s.passwordPamFactory.createObject;
-s.passwordPamFactory.createObject = (...args) => Object.assign(create(...args), { start: () => false });
-s.submitPassword('');
 assert.equal(s.unlocks, 0);
-assert.equal(s.failedAttempts, 1);
 
-// PIN change: fresh answers per prompt; success never unlocks; notices clear on reset.
+// PAM's service: the companion's, or Omarchy's when setup hasn't run.
+s = harness();
+assert.equal(s.passwordPamService(), 'omarchy-himmelblau-lock-password');
+s.passwordPamConfigured = false;
+assert.equal(s.passwordPamService(), 'omarchy-lock-password');
+
+// PIN change: each prompt answered once in the field; success never unlocks.
 s = harness();
 s.beginPinRecovery();
 recovery = s.pinRecovery;
+assert.equal(s.authenticatingPassword, true);
+recovery.running = true;
 recovery.line({ type: 'prompt', visible: false, text: 'New PIN:' });
+assert.equal(s.promptMessage, 'New PIN:');
 s.submitPassword('dummy-new');
 s.submitPassword('no replay');
 assert.equal(recovery.writes.length, 1);
 recovery.line({ type: 'prompt', visible: false, text: 'Confirm PIN:' });
-s.submitPassword('');
+s.submitPassword(''); // A stray Enter on a hidden prompt is not a PIN.
 assert.equal(recovery.writes.length, 1);
 s.submitPassword('dummy-new');
+assert.deepEqual(recovery.writes, ['response dummy-new\n', 'response dummy-new\n']);
 recovery.line({ type: 'info', text: 'Authenticator number 42' });
-assert.ok(s.passwordNotices.includes('Authenticator number 42'));
+assert.equal(s.conversationMessage, 'Authenticator number 42');
 recovery.line({ type: 'prompt', visible: true, text: 'One-time code:' });
-assert.equal(s.passwordResponseVisible, true);
+assert.equal(s.responseVisible, true);
 s.submitPassword('dummy-otp');
+assert.equal(s.passwordPam.starts, 0);
 recovery.line({ type: 'result', success: true });
-assert.equal(s.unlocks, 0);
 recovery.exit(0);
 assert.equal(s.lastRecoveryResult, 'success');
 assert.equal(s.lockRequested, true);
 assert.equal(s.unlocks, 0);
-assert.ok(s.passwordNotices[0].includes('PIN updated'));
-s.resetAuthenticationState();
-assert.equal(s.passwordNotices.length, 0);
-assert.equal(s.passwordMessageIsError, false);
-s.submitPassword('');
-c = s.passwordPam;
-c.prompt('PIN:');
+assert.match(s.conversationMessage, /PIN updated/);
 s.submitPassword('dummy-new');
-c.complete(0);
+assert.equal(s.conversationMessage, '');
+s.passwordPam.ask('PIN: ');
+s.passwordPam.complete(0);
 assert.equal(s.unlocks, 1);
 
-// Cancel closes the helper's stdin, then SIGTERM, then SIGKILL; the process is
-// kept until it exits, so no other attempt can overlap it.
+// Cancel closes the helper's stdin, then SIGTERM, then SIGKILL; the process is kept
+// until it exits, so no password attempt or second reset can overlap it.
 s = harness();
 s.beginPinRecovery();
 recovery = s.pinRecovery;
+recovery.running = true;
 recovery.line({ type: 'prompt', visible: false, text: 'New PIN:' });
-s.enteredPassword = 'erase';
 s.cancelPasswordAttempt();
-assert.equal(s.enteredPassword, '');
 assert.equal(s.lastRecoveryResult, 'cancelled');
 assert.equal(recovery.stdinEnabled, false);
 assert.deepEqual(recovery.signals, []);
@@ -312,35 +325,31 @@ s.escalatePinRecoveryStop();
 s.cancelPasswordAttempt(); // A second Esc must not restart the escalation.
 s.escalatePinRecoveryStop();
 assert.deepEqual(recovery.signals, [15, 9]);
-s.submitPassword('');
+s.submitPassword('dummy-pin');
 s.beginPinRecovery();
-assert.equal(s.passwordPam, null);
+assert.equal(s.passwordPam.starts, 0);
 assert.equal(s.pinRecovery, recovery);
 recovery.line({ type: 'result', success: true });
 recovery.exit(0);
 assert.equal(s.lastRecoveryResult, 'cancelled');
 assert.equal(s.unlocks, 0);
 assert.equal(s.pinRecoveryStopTimer.running, false);
-s.escalatePinRecoveryStop();
-assert.deepEqual(recovery.signals, [15, 9]);
-s.submitPassword('');
-c = s.passwordPam;
-recovery.exit(0);
-assert.equal(s.passwordPam, c);
-assert.equal(s.unlocks, 0);
+s.submitPassword('dummy-pin');
+assert.equal(s.passwordPam.starts, 1);
 
 // The helper sends at most 256 messages; its result line is not one of them.
 s = harness();
 s.beginPinRecovery();
 recovery = s.pinRecovery;
 for (let i = 0; i < 256; i++) recovery.line({ type: 'info', text: `step ${i}` });
-assert.equal(s.passwordNotices.length, 8);
+assert.equal(s.conversationMessage, 'step 255');
 recovery.line({ type: 'result', success: true });
 recovery.exit(0);
 assert.equal(s.lastRecoveryResult, 'success');
 s = harness();
 s.beginPinRecovery();
 recovery = s.pinRecovery;
+recovery.running = true;
 for (let i = 0; i < 257; i++) recovery.line({ type: 'info', text: 'x' });
 assert.equal(s.lastRecoveryResult, 'failed');
 assert.equal(recovery.stdinEnabled, false);
@@ -351,6 +360,7 @@ const waits = [];
 for (let i = 0; i < 7; i++) {
   s.beginPinRecovery();
   recovery = s.pinRecovery;
+  recovery.running = true;
   if (i % 2) s.cancelPasswordAttempt();
   recovery.exit(1);
   waits.push(s.recoveryBackoffMs);
@@ -385,6 +395,7 @@ assert.notEqual(s.pinRecovery, null);
 s = harness();
 s.beginPinRecovery();
 recovery = s.pinRecovery;
+recovery.running = true;
 s.handlePinRecoveryLine(recovery, recovery.attemptId, 'bad-json');
 assert.equal(recovery.stdinEnabled, false);
 assert.equal(s.lastRecoveryResult, 'failed');
@@ -396,50 +407,42 @@ s = harness();
 s.pinRecoveryAvailable = false;
 s.beginPinRecovery();
 assert.equal(s.pinRecovery, null);
-assert.equal(s.unlocks, 0);
-assert.equal(s.lockRequested, true);
 assert.equal(s.lastRecoveryResult, 'failed');
 assert.match(s.failureMessage, /helper unavailable/);
-s.submitPassword('');
-c = s.passwordPam;
-c.prompt('PIN:');
 s.submitPassword('dummy');
-c.complete(0);
+s.passwordPam.ask('PIN: ');
+s.passwordPam.complete(0);
 assert.equal(s.unlocks, 1);
 
-// Only unanswered input arms the timer. Silent backend/MFA waits are never
-// cancelled, even if a stale timer event is delivered after input submission.
+// Only an unanswered prompt arms the 60 s timeout. A silent MFA wait is never
+// cancelled, even by a stale timer event after the answer.
 s = harness();
-s.submitPassword('');
-c = s.passwordPam;
+pam = s.passwordPam;
+s.submitPassword('dummy-password');
+assert.equal(s.conversationIdleTimer.running, false);
+pam.ask('Password: '); // Answered by the typed password.
 assert.equal(s.conversationIdleTimer.running, false);
 s.idlePromptTriggered();
-assert.equal(s.passwordPam, c);
-c.prompt('PIN:');
+assert.equal(s.authenticatingPassword, true);
+pam.ask('One-time code: ');
 assert.equal(s.conversationIdleTimer.running, true);
-s.submitPassword('dummy-pin');
+s.submitPassword('424242');
 assert.equal(s.conversationIdleTimer.running, false);
 s.idlePromptTriggered();
-assert.equal(s.passwordPam, c);
-c.prompt('Continue?', true);
-assert.equal(s.conversationIdleTimer.running, true);
-c.info('Waiting for Authenticator approval');
-assert.equal(s.conversationIdleTimer.running, false);
-s.idlePromptTriggered();
-assert.equal(s.passwordPam, c);
-c.prompt('One-time code:');
-assert.equal(s.conversationIdleTimer.running, true);
-s.idlePromptTriggered(); // The timer's 60 s expiry while input remains pending.
-assert.equal(s.passwordPam, null);
+assert.equal(s.authenticatingPassword, true);
+pam.ask('Second code: ');
+s.idlePromptTriggered(); // The timer's expiry while the prompt waits.
+assert.equal(s.authenticatingPassword, false);
+assert.equal(s.failedAttempts, 0);
 assert.equal(s.unlocks, 0);
 assert.equal(s.conversationIdleTimer.running, false);
 
-// Activity refreshes the timeout only while an input prompt is pending.
+// Activity refreshes the timeout only while a prompt waits.
 const wake = loadFunctions(service, ['runWake'], {
   wakeProcess: { running: true },
   lockRequested: true,
   authenticatingPassword: true,
-  awaitingPasswordResponse: false,
+  awaitingResponse: false,
   conversationIdleTimer: stoppedTimer(),
   fingerprintPaused: false,
   armBlankTimer() {},
@@ -448,7 +451,7 @@ const wake = loadFunctions(service, ['runWake'], {
 });
 wake.runWake();
 assert.equal(wake.conversationIdleTimer.running, false);
-wake.awaitingPasswordResponse = true;
+wake.awaitingResponse = true;
 wake.runWake();
 assert.equal(wake.conversationIdleTimer.running, true);
 wake.conversationIdleTimer.stop();
@@ -498,8 +501,7 @@ assert.equal(lock.lockPreflightTimeout.running, true);
 assert.equal(lock.pinHelperCheck.running, true);
 assert.equal(lock.lockWarning, '');
 assert.equal(lock.lockRefusedNotice.running, false);
-// Without the work service, the stock service still locks, and the lock says why
-// (Astra #1: a missing work configuration never leaves the screen open).
+// Without the work service, the stock service still locks, and the lock says why.
 lock = lockHarness(false, true);
 assert.equal(lock.beginLock(), true);
 assert.equal(lock.lockRequested, true);
@@ -525,12 +527,18 @@ lock.checkLockSetup();
 assert.equal(lock.lockWarning, '');
 assert.equal(lock.lockPreflightTimeout.running, false);
 
-// Contracts with the companion and with the PAM text rendering.
+// Contracts with the companion, with PamContext and with the PAM text rendering.
 assert.match(service, /path: "\/etc\/pam.d\/omarchy-himmelblau-lock-password"/);
 assert.match(service, /path: "\/etc\/pam.d\/omarchy-lock-password"/);
-assert.match(service, /createObject\(root, \{ attemptId: passwordAttempt, config: passwordPamService\(\) \}\)/);
+assert.match(service, /config: root\.passwordPamService\(\)/);
 assert.match(service, /command: \["\/usr\/bin\/omarchy-himmelblau", "locker-preflight"\]/);
+assert.match(service, /command: \["\/usr\/lib\/omarchy-himmelblau\/pin-change"\]/);
+// Only onPamMessage handles prompts: onResponseRequiredChanged too answers the first one twice.
+assert.match(service, /onPamMessage: root\.handlePasswordMessage\(\)/);
+assert.doesNotMatch(service, /onResponseRequiredChanged/);
 assert.ok(view.includes('textFormat: Text.PlainText'));
-assert.ok(view.includes('root.responseVisible ? TextInput.Normal : TextInput.Password'));
+assert.ok(view.includes('echoMode: root.masked ? TextInput.Password : TextInput.Normal'));
+assert.ok(view.includes('event.key === Qt.Key_R'));
+assert.ok(view.includes('readOnly: !root.answering'));
 
 console.log('PASS: lock PAM conversations, PIN change, cancel/stop, backoff, lock refusal and setup check');
