@@ -141,7 +141,7 @@ class M365PolicyTest(unittest.TestCase):
 
     def test_staged_install_ships_generator_and_unchanged_preset(self):
         checkout = self.root / 'checkout'; checkout.mkdir()
-        for name in ('assets', 'docs', 'LICENSES', 'bin', 'src', 'tools', 'examples', 'hooks'):
+        for name in ('assets', 'docs', 'bin', 'src', 'tools', 'examples', 'hooks'):
             shutil.copytree(ROOT / name, checkout / name)
         for name in ('Makefile', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'README.md'):
             shutil.copyfile(ROOT / name, checkout / name)

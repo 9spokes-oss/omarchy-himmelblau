@@ -29,12 +29,9 @@ class CompanionTest(unittest.TestCase):
             'STATE': 'state/state.json', 'STOCK_PAM': 'etc/pam.d/omarchy-lock-password',
             'PAM': 'etc/pam.d/omarchy-himmelblau-lock-password',
             'RECOVERY_ACCOUNT': 'etc/omarchy-himmelblau/recovery-account',
-            'NATIVE_PAYLOAD': 'usr/share/omarchy-himmelblau/native-payload.json',
             'PIN_PAM': 'etc/pam.d/omarchy-himmelblau-pin-change',
-            'SDDM_PIN_PAM': 'etc/pam.d/sddm-himmelblau-pin-change',
             'LOCK': 'usr/share/omarchy/shell/plugins/lock/Service.qml',
-            'CONFIG': 'etc/himmelblau/himmelblau.conf', 'THEME': 'themes/omarchy',
-            'COPY_THEME': 'themes/omarchy-himmelblau', 'OVERRIDE': 'etc/sddm.conf.d/99-z-himmelblau.conf',
+            'CONFIG': 'etc/himmelblau/himmelblau.conf',
             'SUDOERS': 'etc/sudoers.d/90-himmelblau-user', 'LOCAL_PASSWD': 'etc/passwd',
             'SERVER_CONFIG': 'cache/generated.conf', 'CACHE_ALIAS': 'cache/himmelblaud',
             'CACHE_TARGET': 'cache/private/himmelblaud',
@@ -43,9 +40,6 @@ class CompanionTest(unittest.TestCase):
             self.paths[name] = self.base / path
         self.paths['ASSETS'] = ROOT / 'assets'
         self.paths['CONFIG_LAYERS'] = (self.base / 'vendor/config.conf', self.base / 'run/config.conf')
-        self.paths['SDDM_PAMS'] = (self.base / 'etc/pam.d/sddm', self.base / 'etc/pam.d/sddm-autologin')
-        self.paths['SDDM_CONF'] = self.base / 'etc/sddm.conf'
-        self.paths['SDDM_CONF_DIRS'] = (self.base / 'usr/lib/sddm/sddm.conf.d', self.base / 'etc/sddm.conf.d')
         self.mock_paths = patch.multiple(m, **self.paths)
         self.mock_paths.start(); self.addCleanup(self.mock_paths.stop)
         # The host sandbox maps / and /tmp ownership to nobody; production guards
@@ -65,8 +59,6 @@ class CompanionTest(unittest.TestCase):
         def native_command(argv, **kw):
             if argv == ['/usr/bin/omarchy', 'plugin', 'list', '--json']:
                 return SimpleNamespace(stdout='[]')
-            if argv == ['/usr/bin/pacman', '-Q', 'sddm-himmelblau']:
-                return SimpleNamespace(stdout=f'sddm-himmelblau {m.NATIVE_VERSION}\n')
             if argv == ['/usr/bin/pacman', '-Q', 'pambase']:
                 return SimpleNamespace(stdout=f'pambase {self.pambase}\n')
             return native_run(argv, **kw)
@@ -80,35 +72,10 @@ class CompanionTest(unittest.TestCase):
         names.start(); self.addCleanup(names.stop)
         uids = patch.object(m.pwd, 'getpwuid', side_effect=lambda uid: self.principal if uid == 123456 else native_uid(uid))
         uids.start(); self.addCleanup(uids.stop)
-        native_paths = tuple(self.base / 'native' / name.name for name in m.NATIVE_EXECUTABLES)
-        native_paths_patch = patch.object(m, 'NATIVE_EXECUTABLES', native_paths)
-        native_paths_patch.start(); self.addCleanup(native_paths_patch.stop)
-        component_paths = tuple(self.base / 'components' / variant for variant in ('qt5','qt6'))
-        components_patch = patch.object(m, 'NATIVE_COMPONENTS', component_paths)
-        components_patch.start(); self.addCleanup(components_patch.stop)
-        m.NATIVE_PAYLOAD.parent.mkdir(parents=True)
-        native_files = {}
-        for directory in component_paths:
-            directory.mkdir(parents=True)
-            for name in ('qmldir', 'Theme.qml'):
-                path = directory / name; path.write_bytes(b'synthetic component'); path.chmod(0o644)
-                native_files[str(path)] = m.digest(path.read_bytes())
-        for path in native_paths:
-            path.parent.mkdir(exist_ok=True)
-            path.write_bytes(b'synthetic native payload'); path.chmod(0o755)
-            native_files[str(path)] = m.digest(path.read_bytes())
-        m.NATIVE_PAYLOAD.write_text(json.dumps({'package':'sddm-himmelblau', 'version':m.NATIVE_VERSION,
-            'artifact_sha256':'a'*64, 'source_commit':'b'*40, 'files':native_files}))
-        m.NATIVE_PAYLOAD.chmod(0o644)
-        m.SDDM_PIN_PAM.parent.mkdir(parents=True)
-        m.SDDM_PIN_PAM.write_bytes(m.SDDM_PIN_PAM_CONTENT)
-        m.SDDM_PIN_PAM.chmod(0o644)
-        m.THEME.mkdir(parents=True)
-        for path, fixture in [(m.STOCK_PAM, 'omarchy-lock-password'), (m.LOCK, 'Service.qml'), (m.LOCK.parent / 'LockView.qml', 'LockView.qml'),
-                              (m.THEME / 'Main.qml', 'Main.qml')]:
+        for path, fixture in [(m.STOCK_PAM, 'omarchy-lock-password'), (m.LOCK, 'Service.qml'),
+                              (m.LOCK.parent / 'LockView.qml', 'LockView.qml')]:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes((ROOT / 'tests/fixtures' / fixture).read_bytes())
-        (m.THEME / 'logo.png').write_bytes(b'synthetic-image')
         self.pambase = '20260616-1'
         for path in (m.SYSTEM_AUTH, m.SYSTEM_LOGIN):
             path.write_bytes((PAM_STACK / 'pristine' / path.name).read_bytes()); path.chmod(0o644)
@@ -159,8 +126,7 @@ class CompanionTest(unittest.TestCase):
         self.setup()
         run = m.subprocess.run
         def command(argv, **kwargs):
-            self.assertIn(argv, (['/usr/bin/pacman', '-Q', 'sddm-himmelblau'],
-                                 ['/usr/bin/pacman', '-Q', 'pambase']))
+            self.assertEqual(argv, ['/usr/bin/pacman', '-Q', 'pambase'])
             self.assertEqual(kwargs['env'], m.COMMAND_ENV)
             return run(argv, **kwargs)
         with patch.dict(os.environ, {'PATH':'/attacker', 'BASH_ENV':'/attacker'}), patch.object(m.subprocess, 'run', command):
@@ -202,52 +168,6 @@ class CompanionTest(unittest.TestCase):
                     with self.assertRaises(m.Error): m.administrator('alice@example.com')
                 else:
                     with self.assertRaises(m.Error): m.administrator('alice@example.com')
-
-    def test_native_release_pin_rejects_metadata_only_or_incomplete_payload(self):
-        original = m.NATIVE_PAYLOAD.read_bytes()
-        manifest = json.loads(original); manifest['files'].pop(str(m.NATIVE_EXECUTABLES[0]))
-        m.NATIVE_PAYLOAD.write_text(json.dumps(manifest))
-        with self.assertRaisesRegex(m.Error, 'Incomplete'): m.native_sddm_contract()
-        m.NATIVE_PAYLOAD.write_bytes(original)
-        target = m.NATIVE_EXECUTABLES[0]; target.write_bytes(b'changed binary')
-        with self.assertRaisesRegex(m.Error, 'release pin'): m.native_sddm_contract()
-        target.write_bytes(b'synthetic native payload'); target.chmod(0o777)
-        with self.assertRaisesRegex(m.Error, 'metadata'): m.native_sddm_contract()
-
-    def test_native_pin_accepts_only_release_or_marked_local_provenance(self):
-        original = m.NATIVE_PAYLOAD.read_bytes()
-        release = json.loads(original)
-        local = dict(release, build='local', artifact_sha256=None)
-        m.NATIVE_PAYLOAD.write_text(json.dumps(local))
-        m.native_payload_contract()
-        for changes in ({'build': 'local'},                      # local, but still names an artifact
-                        {'artifact_sha256': None},               # no artifact, not marked local
-                        {'build': 'release', 'artifact_sha256': None},
-                        {'build': None, 'artifact_sha256': None}):
-            m.NATIVE_PAYLOAD.write_text(json.dumps(dict(release, **changes)))
-            with self.assertRaisesRegex(m.Error, 'provenance'): m.native_payload_contract()
-        m.NATIVE_PAYLOAD.write_text(json.dumps(local))
-        m.NATIVE_EXECUTABLES[0].write_bytes(b'changed binary')
-        with self.assertRaisesRegex(m.Error, 'release pin'): m.native_payload_contract()
-        m.NATIVE_EXECUTABLES[0].write_bytes(b'synthetic native payload')
-        m.NATIVE_PAYLOAD.write_bytes(original)
-
-    def test_native_component_trees_cannot_be_omitted_or_extended(self):
-        original = m.NATIVE_PAYLOAD.read_bytes()
-        manifest = json.loads(original)
-        manifest['files'] = {path: value for path, value in manifest['files'].items()
-                             if not Path(path).is_relative_to(m.NATIVE_COMPONENTS[0])}
-        m.NATIVE_PAYLOAD.write_text(json.dumps(manifest))
-        with self.assertRaisesRegex(m.Error, 'complete installed file set'): m.native_payload_contract()
-        m.NATIVE_PAYLOAD.write_bytes(original)
-        payload = m.NATIVE_COMPONENTS[0] / 'Theme.qml'; payload.unlink()
-        with self.assertRaisesRegex(m.Error, 'QML payload'): m.native_payload_contract()
-        payload.write_bytes(b'synthetic component'); payload.chmod(0o644)
-        extra = m.NATIVE_COMPONENTS[1] / 'Extra.qml'; extra.write_text('unlisted')
-        with self.assertRaisesRegex(m.Error, 'complete installed file set'): m.native_payload_contract()
-        extra.unlink()
-        qml = m.NATIVE_COMPONENTS[1] / 'qmldir'; qml.unlink(); qml.symlink_to(m.NATIVE_COMPONENTS[0] / 'qmldir')
-        with self.assertRaisesRegex(m.Error, 'Symlink'): m.native_payload_contract()
 
     def test_user_ancestry_rejects_writes_foreign_owners_and_acls(self):
         home = self.base / 'home'; home.mkdir(mode=0o700)
@@ -327,7 +247,7 @@ class CompanionTest(unittest.TestCase):
             with self.assertRaisesRegex(m.Error, 'run recover'): action()
         m.recover()
         self.assertFalse(m.STATE.exists()); self.assertFalse(m.PAM.exists())
-        self.assertFalse(m.COPY_THEME.exists()); self.assertFalse(m.journal_path().exists())
+        self.assertFalse(m.journal_path().exists())
         self.assertEqual(m.CONFIG.read_bytes(), self.before[m.CONFIG])
         self.setup(); m.doctor()
 
@@ -467,31 +387,6 @@ class CompanionTest(unittest.TestCase):
         m.recover()
         self.assertFalse(m.load_state()['apply_policy'])
 
-    def test_recover_refuses_after_side_directory_metadata_drift(self):
-        atomic = m.atomic
-        def crash(path, data, mode, *owner):
-            if path == m.CONFIG: raise KeyboardInterrupt  # Theme directories already exist.
-            return atomic(path, data, mode, *owner)
-        with patch.object(m, 'atomic', crash):
-            with self.assertRaises(KeyboardInterrupt): self.setup()
-        journal = json.loads(m.journal_path().read_text())
-        created = [entry for entry in journal['directories'] if entry['before'] is None]
-        self.assertTrue(created)
-        for key in ('uid', 'gid'):
-            with self.subTest(key=key):
-                edited = json.loads(json.dumps(journal))
-                edited['directories'][0]['after'][key] += 1
-                m.journal_path().write_text(json.dumps(edited))
-                with self.assertRaisesRegex(m.Error, 'directory drift'): m.recover()
-                self.assertTrue(m.COPY_THEME.is_dir())
-        m.journal_path().write_text(json.dumps(journal))
-        m.COPY_THEME.chmod(0o700)
-        with self.assertRaisesRegex(m.Error, 'directory drift'): m.recover()
-        self.assertTrue(m.COPY_THEME.is_dir())
-        m.COPY_THEME.chmod(0o755)
-        m.recover()
-        self.assertFalse(m.COPY_THEME.exists())
-
     def test_recover_refuses_state_file_metadata_and_content_drift(self):
         self.interrupted_policy()
         m.STATE.chmod(0o640)
@@ -509,7 +404,7 @@ class CompanionTest(unittest.TestCase):
         with self.assertRaisesRegex(m.Error, 'Unsafe recovery journal'): m.recover()
         m.journal_path().chmod(0o600)
         for edit in ({'journal': 2}, {'operation': 'migrate'}, {'files': {}},
-                     {'directories': [{'path': '/etc', 'before': None, 'after': None}]}):
+                     {'directories': []}):
             with self.subTest(edit=edit):
                 m.journal_path().write_text(json.dumps({**journal, **edit}))
                 with self.assertRaisesRegex(m.Error, 'Unsupported recovery journal'): m.recover()
@@ -547,7 +442,6 @@ class CompanionTest(unittest.TestCase):
         self.assertTrue(m.STATE.exists()); self.assertTrue(m.PAM.exists())
         m.recover()
         self.assertFalse(m.STATE.exists()); self.assertFalse(m.PAM.exists())
-        self.assertFalse(m.COPY_THEME.exists())
         self.assertEqual(m.CONFIG.read_bytes(), self.before[m.CONFIG])
 
     def test_repair_crash_after_commit_is_undone_by_recover(self):
@@ -556,22 +450,6 @@ class CompanionTest(unittest.TestCase):
         self.assertTrue(m.PAM.exists())
         m.recover()
         self.assertFalse(m.PAM.exists()); self.assertEqual(m.STATE.read_bytes(), state)
-
-    def test_directories_are_created_with_their_exact_mode_under_any_umask(self):
-        previous = os.umask(0o077)
-        try:
-            mkdir = Path.mkdir
-            def crash_after_mkdir(path, *args, **kwargs):
-                mkdir(path, *args, **kwargs)
-                if path == m.COPY_THEME:
-                    raise KeyboardInterrupt  # Before any chmod.
-            with patch.object(Path, 'mkdir', crash_after_mkdir):
-                with self.assertRaises(KeyboardInterrupt): self.setup()
-            self.assertEqual(m.COPY_THEME.stat().st_mode & 0o777, 0o755)
-            m.recover()
-            self.assertFalse(m.COPY_THEME.exists())
-        finally:
-            os.umask(previous)
 
     def test_a_second_root_command_is_refused_while_one_holds_the_lock(self):
         self.setup()
@@ -610,34 +488,6 @@ class CompanionTest(unittest.TestCase):
             m.atomic(target, b'data', 0o640, os.geteuid(), os.getegid())
         self.assertEqual(calls, ['fchown', 'replace'])
         self.assertEqual(target.stat().st_mode & 0o777, 0o640)
-
-    def test_transactions_set_directory_owner_and_doctor_checks_group(self):
-        self.setup()
-        theme_dirs = set(m.theme_directories(m.load_state()['files']))
-        chowned = []
-        chown = os.chown
-        def record(path, uid, gid, *args, **kwargs):
-            chowned.append((Path(path), uid, gid)); return chown(path, uid, gid, *args, **kwargs)
-        m.PAM.unlink()
-        with patch.object(m.os, 'chown', record):
-            m.repair()
-        self.assertTrue(theme_dirs <= {path for path, *_ in chowned})
-        self.assertTrue(all((uid, gid) == m.owner() for path, uid, gid in chowned if path in theme_dirs))
-        uid, gid = m.owner(); state = m.load_state()
-        with patch.object(m, 'owner', return_value=(uid, gid + 1)):  # Directories now off-group.
-            issues = m.root_issues(state)
-        self.assertTrue(any('companion theme directory' in issue for issue in issues), issues)
-
-    def test_directory_recovery_accepts_each_field_at_before_or_after_only(self):
-        before = {'mode': 0o700, 'uid': 1, 'gid': 1}
-        after = {'mode': 0o755, 'uid': 1, 'gid': 2}
-        self.assertTrue(m.matches_directory({'mode': 0o755, 'uid': 1, 'gid': 1}, before, after))
-        self.assertTrue(m.matches_directory({'mode': 0o700, 'uid': 1, 'gid': 2}, before, after))
-        self.assertFalse(m.matches_directory({'mode': 0o750, 'uid': 1, 'gid': 1}, before, after))
-        self.assertFalse(m.matches_directory({'mode': 0o755, 'uid': 1, 'gid': 3}, before, after))
-        self.assertFalse(m.matches_directory(None, before, after))
-        self.assertTrue(m.matches_directory(None, None, after))
-        self.assertFalse(m.matches_directory({'mode': 0o700, 'uid': 1, 'gid': 1}, None, after))
 
     def test_state_access_refuses_writable_or_foreign_ancestors(self):
         self.setup()
@@ -738,7 +588,7 @@ class CompanionTest(unittest.TestCase):
         releases = {}
         for version in ('0.0.7', '0.0.8'):
             data = original + f'// release {version}\n'.encode()
-            releases[version] = {'sddm-conversation': 'a' * 64, 'lock-pam': 'b' * 64,
+            releases[version] = {'lock-pam': 'b' * 64,
                                  'plugin-files': dict(current['files'], **{'plugin/Service.qml': m.digest(data)})}
         manifest = m.manifest
         with patch.object(m, 'manifest', lambda name: releases if name == 'releases' else manifest(name)), \
@@ -757,18 +607,6 @@ class CompanionTest(unittest.TestCase):
             service.write_bytes(original + b'// drift\n')
             for action in (m.locker_preflight, m.plugin_status):
                 with self.assertRaisesRegex(m.Error, 'differs from every companion release'): action()
-
-    def test_older_plugin_release_records_match_current_layout(self):
-        current = m.manifest('fixed-plugin')['files']
-        self.assertEqual(list(m.manifest('releases')), ['0.6.0', '0.6.1'])
-        for version in m.manifest('releases'):
-            with self.subTest(version):
-                older = m.older_release(version)['plugin-files']
-                self.assertEqual(set(older), set(current))
-                # Files that never change between releases must agree; the rest must differ.
-                for name in ('plugin/UPSTREAM-LICENSE', 'plugin/FingerprintModel.js', 'plugin/poster.sh', 'plugin/LICENSE'):
-                    self.assertEqual(older[name], current[name], name)
-                self.assertNotEqual(older['manifest.json'], current['manifest.json'])
 
     def test_fixed_plugin_rejects_unlisted_and_symlink_runtime_files(self):
         directory, listing = self.fixed_plugin_fixture()
@@ -965,8 +803,6 @@ class CompanionTest(unittest.TestCase):
         self.assertEqual(m.STOCK_PAM.read_bytes(), self.before[m.STOCK_PAM])
         self.assertIn(b'pam_himmelblau.so', m.PAM.read_bytes())
         self.assertIn(b'config: \"omarchy-himmelblau-lock-password\"', m.patch_source('lock-conversation', self.before[m.LOCK]))
-        self.assertEqual(m.digest((m.COPY_THEME / 'Main.qml').read_bytes()), json.loads((m.ASSETS / 'patches.json').read_text())['sddm-conversation']['after'])
-        self.assertNotIn(b'local recovery:', (m.COPY_THEME / 'Main.qml').read_bytes())
         self.assertEqual(m.STATE.stat().st_mode & 0o777, 0o600)
         self.assertEqual(m.STATE.parent.stat().st_mode & 0o777, 0o700)
         self.assertFalse(m.SUDOERS.exists())
@@ -977,55 +813,6 @@ class CompanionTest(unittest.TestCase):
         for path, before in self.before.items():
             self.assertEqual(path.read_bytes(), before)
         self.assertFalse(m.PAM.exists())
-        self.assertFalse(m.OVERRIDE.exists())
-        self.assertFalse(m.COPY_THEME.exists())
-
-    def write_autologin(self, text):
-        path = self.base / 'etc/sddm.conf.d/autologin.conf'
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-        return path
-
-    def test_setup_refuses_sddm_autologin(self):
-        path = self.write_autologin('[Autologin]\nUser=alice\nSession=omarchy\n\n[Theme]\nCurrent=omarchy\n')
-        with self.assertRaisesRegex(m.Error, 'autologin.*' + str(path)):
-            self.setup()
-        self.assertFalse(m.STATE.exists())
-        self.assertFalse(m.OVERRIDE.exists())
-
-    def test_setup_ignores_empty_or_commented_autologin_user(self):
-        self.write_autologin('[Autologin]\nUser=\n#User=alice\nSession=omarchy\n[Other]\nUser=alice\n')
-        self.setup()
-        self.assertTrue(m.STATE.exists())
-
-    def test_setup_finds_autologin_the_way_sddm_parses_it(self):
-        conf_dir = self.base / 'etc/sddm.conf.d'
-        cases = {
-            conf_dir / 'autologin': '[Autologin]\nUser=alice\n',  # No .conf suffix.
-            conf_dir / 'inline.conf': '[Autologin] # active\nUser=alice\n',
-            conf_dir / 'value-comment.conf': '[Autologin]\nUser = alice # note\n',
-            self.base / 'usr/lib/sddm/sddm.conf.d/vendor.conf': '[Autologin]\nUser=alice\n',
-            self.base / 'etc/sddm.conf': '[General]\n[Autologin]\n  User=alice\n',
-        }
-        for path, text in cases.items():
-            with self.subTest(path=path.name):
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text)
-                self.assertEqual(m.autologin_sources(), [path])
-                with self.assertRaisesRegex(m.Error, 'autologin'): self.setup()
-                path.unlink()
-
-    def test_setup_ignores_autologin_sddm_would_not_apply(self):
-        self.write_autologin('[Autologin]\n# User=alice\nUser=\nUser= # none\n;User=alice\n'
-                             '[Other]\nUser=alice\nUser=alice [Autologin]\n')
-        (self.base / 'etc/sddm.conf.d/subdir').mkdir()
-        self.assertEqual(m.autologin_sources(), [])
-        self.setup()
-
-    def test_doctor_reports_autologin_added_after_setup(self):
-        self.setup()
-        self.write_autologin('[Autologin]\nUser=alice\n')
-        self.assertTrue(any('autologin' in issue for issue in m.root_issues(m.load_state())))
 
     def missing_pam_root(self):
         self.setup()
@@ -1034,25 +821,17 @@ class CompanionTest(unittest.TestCase):
 
     def test_repair_refuses_content_and_permission_drift_before_writes(self):
         old = self.missing_pam_root()
-        main = m.COPY_THEME / 'Main.qml'
-        original = main.read_bytes()
-        for data, mode in [(original + b'// drift', 0o644), (original, 0o600)]:
+        managed = m.PIN_PAM
+        original = managed.read_bytes()
+        for data, mode in [(original + b'# drift\n', 0o644), (original, 0o600)]:
             with self.subTest(mode=mode):
-                main.write_bytes(data)
-                main.chmod(mode)
+                managed.write_bytes(data)
+                managed.chmod(mode)
                 with self.assertRaises(m.Error):
                     m.repair()
                 self.assertEqual(m.STATE.read_bytes(), old)
                 self.assertFalse(m.PAM.exists())
                 self.assertFalse(m.journal_path().exists())
-
-    def test_repair_refuses_extra_theme_files_before_writes(self):
-        old = self.missing_pam_root()
-        (m.COPY_THEME / 'unexpected.qml').write_bytes(b'operator asset')
-        with self.assertRaisesRegex(m.Error, 'Unexpected companion theme entry'):
-            m.repair()
-        self.assertFalse(m.PAM.exists())
-        self.assertEqual(m.STATE.read_bytes(), old)
 
     def test_repair_rolls_back_files_and_state_on_write_failure(self):
         old = self.missing_pam_root()
@@ -1104,24 +883,6 @@ class CompanionTest(unittest.TestCase):
         self.assertEqual(m.RECOVERY_ACCOUNT.read_bytes(), recovery)
         self.assertEqual(m.PIN_PAM.read_bytes(), m.PIN_PAM_CONTENT)
         m.doctor()
-
-    def test_native_packaged_pin_pam_matches_companion_contract(self):
-        # Read the real package payload, not the test's synthesized guest fixture.
-        packaged = ROOT / 'packaging/sddm-himmelblau/sddm-himmelblau-pin-change.pam'
-        self.assertEqual(packaged.read_bytes(), m.SDDM_PIN_PAM_CONTENT,
-                         'Native package PAM bytes must match companion preflight exactly')
-
-    def test_native_prerequisite_is_checked_and_never_managed(self):
-        native = m.SDDM_PIN_PAM.read_bytes()
-        with patch.object(m.subprocess, 'run', return_value=SimpleNamespace(stdout='sddm 0.21.0-1')):
-            with self.assertRaisesRegex(m.Error, 'Unsupported native'): self.setup()
-        self.assertFalse(m.STATE.exists())
-        self.setup()
-        self.assertNotIn(str(m.SDDM_PIN_PAM), [entry['path'] for entry in m.load_state()['files']])
-        m.SDDM_PIN_PAM.write_bytes(native + b'# drift\n')
-        with self.assertRaisesRegex(m.Error, 'Native SDDM PIN'): m.repair()
-        m.rollback()
-        self.assertEqual(m.SDDM_PIN_PAM.read_bytes(), native + b'# drift\n')
 
     def test_conflicting_config_prevents_all_changes(self):
         for setting in ['domain = other.example', 'pam_allow_groups = other@example.com',
@@ -1292,50 +1053,6 @@ class CompanionTest(unittest.TestCase):
             config.unlink(); config.symlink_to(target / 'unexpected-config')
             with self.assertRaises(m.Error):m.read_generated_config()
         self.assertFalse((target / 'new-file').exists())
-
-    def test_public_theme_directories_under_private_umask_and_repair(self):
-        nested = m.THEME / 'assets/icons'; nested.mkdir(parents=True)
-        (nested / 'lock.png').write_bytes(b'synthetic-icon')
-        previous = os.umask(0o077)
-        try:
-            self.setup()
-        finally:
-            os.umask(previous)
-        directories = [m.COPY_THEME, m.COPY_THEME / 'assets', m.COPY_THEME / 'assets/icons']
-        for directory in directories:
-            self.assertEqual(directory.stat().st_mode & 0o777, 0o755)
-        self.assertEqual(m.STATE.parent.stat().st_mode & 0o777, 0o700)
-        self.assertEqual(m.STATE.stat().st_mode & 0o777, 0o600)
-        directories[0].chmod(0o700)
-        with self.assertRaisesRegex(m.Error, '0755'):m.doctor()
-        m.repair()
-        self.assertEqual(directories[0].stat().st_mode & 0o777, 0o755)
-        self.assertEqual(m.STATE.parent.stat().st_mode & 0o777, 0o700)
-        # All files must pass preflight before directory permissions are repaired.
-        directories[0].chmod(0o700)
-        m.CONFIG.write_bytes(m.CONFIG.read_bytes() + b'# unexpected operator edit\n')
-        with self.assertRaises(m.Error):m.repair()
-        self.assertEqual(directories[0].stat().st_mode & 0o777, 0o700)
-
-    def test_theme_directory_repair_refuses_foreign_owner_and_symlinks(self):
-        nested = m.THEME / 'assets'; nested.mkdir()
-        (nested / 'icon.png').write_bytes(b'icon')
-        self.setup()
-        m.COPY_THEME.chmod(0o700)
-        original_stat = Path.stat
-        def metadata(path, *args, **kwargs):
-            result = original_stat(path, *args, **kwargs)
-            if path == m.COPY_THEME:
-                return SimpleNamespace(st_uid=os.geteuid() + 1, st_gid=result.st_gid, st_mode=result.st_mode)
-            return result
-        with patch.object(Path, 'stat', metadata):
-            with self.assertRaisesRegex(m.Error, 'Unowned'):m.repair()
-        self.assertEqual(m.COPY_THEME.stat().st_mode & 0o777, 0o700)
-        outside = self.base / 'moved-assets'
-        (m.COPY_THEME / 'assets').rename(outside)
-        (m.COPY_THEME / 'assets').symlink_to(outside, target_is_directory=True)
-        with self.assertRaisesRegex(m.Error, 'Symlink'):m.repair()
-        self.assertEqual(m.COPY_THEME.stat().st_mode & 0o777, 0o700)
 
     def test_fresh_main_config_is_public_and_protected_config_is_refused(self):
         m.CONFIG.parent.chmod(0o700)
@@ -1837,9 +1554,6 @@ class CompanionTest(unittest.TestCase):
         with self.acl_on((etc, default)):
             # A replacement in /etc/pam.d inherits only that directory's default ACL ...
             m.require_safe_pam_file(m.SYSTEM_AUTH)
-            # ... but setup also creates /etc/sddm.conf.d, which would inherit /etc's.
-            with self.assertRaisesRegex(m.Error, f'Extended ACL refused .*: {etc}$'): self.setup()
-            self.assertFalse(m.STATE.exists())
         self.setup()
         with patch.object(m, 'check_state_ancestors', guard):
             with self.assertRaisesRegex(m.Error, 'parent directory of'): m.doctor()
@@ -1907,92 +1621,6 @@ class CompanionTest(unittest.TestCase):
         m.STATE.write_text(json.dumps(state))
         with self.assertRaisesRegex(m.Error, 'Stored .*system-login hash is not pristine pambase'): m.doctor()
 
-    def sddm_fixture(self, kind, name):
-        return (PAM_STACK / 'sddm' / kind / name).read_bytes()
-
-    def replace_sddm(self, omarchy=None):
-        """What pacman does when the native package replaces Omarchy's sddm: Omarchy's
-        edited files become .pacsave and the package's defaults are installed."""
-        for path in m.SDDM_PAMS:
-            path.write_bytes(self.sddm_fixture('native', path.name)); path.chmod(0o644)
-            saved = m.pacsave(path)
-            saved.write_bytes((omarchy or {}).get(path.name, self.sddm_fixture('omarchy', path.name)))
-            saved.chmod(0o644)
-
-    def test_omarchy_sddm_pam_edits_match_its_installer(self):
-        for name in ('sddm', 'sddm-autologin'):
-            with self.subTest(name):
-                path = m.SDDM_PAMS[0].with_name(name)
-                native, omarchy = self.sddm_fixture('native', name), self.sddm_fixture('omarchy', name)
-                self.assertNotEqual(native, omarchy)
-                self.assertEqual(m.omarchy_sddm_pam(path, native), omarchy)
-                self.assertEqual(m.omarchy_sddm_pam(path, omarchy), omarchy)
-
-    def test_setup_restores_omarchy_sddm_pam_edits_and_rollback_keeps_them(self):
-        self.replace_sddm()
-        for path in m.SDDM_PAMS: path.chmod(0o640)
-        self.setup()
-        for path in m.SDDM_PAMS:
-            self.assertEqual(path.read_bytes(), self.sddm_fixture('omarchy', path.name))
-            self.assertEqual(path.stat().st_mode & 0o777, 0o640)
-            self.assertFalse(m.pacsave(path).exists())
-        state = m.load_state()
-        self.assertFalse({str(path) for path in m.SDDM_PAMS} & {entry['path'] for entry in state['files']})
-        m.doctor(); m.rollback()
-        for path in m.SDDM_PAMS:
-            self.assertEqual(path.read_bytes(), self.sddm_fixture('omarchy', path.name))
-
-    def test_setup_refuses_an_sddm_pacsave_that_is_not_omarchys_edit(self):
-        for name in ('sddm', 'sddm-autologin'):
-            with self.subTest(name):
-                self.replace_sddm({name: self.sddm_fixture('omarchy', name) + b'# local\n'})
-                files = {path: path.read_bytes() for path in (*m.SDDM_PAMS, *map(m.pacsave, m.SDDM_PAMS))}
-                with self.assertRaisesRegex(m.Error, f"pacsave is not Omarchy's edit of .*{name}; review"):
-                    self.setup()
-                self.assertFalse(m.STATE.exists()); self.assertFalse(m.PAM.exists())
-                self.assertEqual({path: path.read_bytes() for path in files}, files)
-        self.replace_sddm(); m.SDDM_PAMS[1].chmod(0o666)
-        with self.assertRaisesRegex(m.Error, 'Unsafe ownership/mode'): self.setup()
-        self.assertFalse(m.STATE.exists())
-
-    def test_native_sddm_pam_hashes_match_the_package_fixtures(self):
-        for path in m.SDDM_PAMS:
-            self.assertEqual(m.digest(self.sddm_fixture('native', path.name)), m.NATIVE_SDDM_PAMS[path.name])
-
-    def test_setup_keeps_an_administrators_edit_to_the_installed_sddm_pam(self):
-        # Omarchy's edit drops the whole faillock preauth line, so an edited preauth line
-        # still produces the .pacsave: only the package's own bytes prove nothing is lost.
-        self.replace_sddm()
-        path = m.SDDM_PAMS[1]
-        edited = path.read_bytes().replace(b'pam_faillock.so preauth', b'pam_faillock.so preauth deny=3')
-        self.assertNotEqual(edited, path.read_bytes())
-        self.assertEqual(m.omarchy_sddm_pam(path, edited), m.pacsave(path).read_bytes())
-        path.write_bytes(edited)
-        with self.assertRaisesRegex(m.Error, f'{path} is not sddm-himmelblau {m.NATIVE_VERSION} as installed'):
-            self.setup()
-        self.assertEqual(path.read_bytes(), edited); self.assertTrue(m.pacsave(path).exists())
-        self.assertFalse(m.STATE.exists())
-
-    def test_setup_refuses_an_sddm_pacsave_with_an_acl(self):
-        self.replace_sddm()
-        saved = m.pacsave(m.SDDM_PAMS[0])
-        with self.acl_on((saved, 'system.posix_acl_access')):
-            with self.assertRaisesRegex(m.Error, f'Extended ACL refused .*: {saved}$'): self.setup()
-        self.assertTrue(saved.exists()); self.assertFalse(m.STATE.exists())
-
-    def test_interrupted_sddm_pam_restore_recovers_the_package_files(self):
-        self.replace_sddm()
-        before = {path: path.read_bytes() for path in (*m.SDDM_PAMS, *map(m.pacsave, m.SDDM_PAMS))}
-        original = m.atomic
-        def crash(path, data, mode, *owner):
-            if path == m.STATE: raise KeyboardInterrupt
-            return original(path, data, mode, *owner)
-        with patch.object(m, 'atomic', crash):
-            with self.assertRaises(KeyboardInterrupt): self.setup()
-        m.recover()
-        self.assertEqual({path: path.read_bytes() for path in before}, before)
-        self.assertFalse(m.STATE.exists())
-
     def test_setup_refuses_a_destination_that_would_inherit_a_default_acl(self):
         # The recovery-account file would inherit it; rollback could then never delete it.
         parent = m.RECOVERY_ACCOUNT.parent
@@ -2002,18 +1630,16 @@ class CompanionTest(unittest.TestCase):
         self.assertFalse(m.journal_path().exists())
 
     def test_written_inodes_are_checked_for_an_inherited_acl(self):
-        # Backstop for a default ACL added after preflight: the temporary inode and any new
-        # directory are checked before they become visible, and the change is undone.
+        # Backstop for a default ACL added after preflight: the temporary inode is checked
+        # before it becomes visible, and the change is undone.
         target = self.base / 'etc/acl-check'
         real = os.getxattr
         def getxattr(path, attribute, **kwargs):
-            if Path(path).name.startswith('.himmelblau-') or Path(path) == self.base / 'new-directory':
+            if Path(path).name.startswith('.himmelblau-'):
                 return b'acl'
             return real(path, attribute, **kwargs)
         with patch.object(m.os, 'getxattr', getxattr):
             with self.assertRaisesRegex(m.Error, 'Extended ACL refused'): m.atomic(target, b'data', 0o644)
-            with self.assertRaisesRegex(m.Error, 'Extended ACL refused'):
-                m.make_directory(self.base / 'new-directory', 0o755)
         self.assertFalse(target.exists())
         self.assertEqual([path.name for path in target.parent.iterdir() if path.name.startswith('.himmelblau-')], [])
 
@@ -2072,9 +1698,7 @@ class CompanionTest(unittest.TestCase):
         return patch.object(m, 'transact', transact)
 
     def test_setup_refuses_files_changed_after_its_checks(self):
-        self.replace_sddm()
-        sddm, saved = m.SDDM_PAMS[1], m.pacsave(m.SDDM_PAMS[1])
-        for path in (sddm, saved, m.SYSTEM_AUTH, m.SYSTEM_LOGIN, m.CONFIG):
+        for path in (m.SYSTEM_AUTH, m.SYSTEM_LOGIN, m.CONFIG):
             with self.subTest(path.name):
                 before = path.read_bytes()
                 edited = before + b'# edited during setup\n'
@@ -2083,20 +1707,16 @@ class CompanionTest(unittest.TestCase):
                         self.setup()
                 self.assertEqual(path.read_bytes(), edited)
                 self.assertFalse(m.STATE.exists()); self.assertFalse(m.PAM.exists())
-                self.assertTrue(saved.exists())
                 path.write_bytes(before)
         self.setup()
 
     def test_setup_refuses_changes_made_before_it_reads_a_file(self):
         # Setup computes himmelblau.conf from what it reads after the snapshot; an edit in
-        # between must not become the accepted before-image. Files that appear (.pacnew,
-        # .pacsave) and permission-only changes count as changes too.
-        self.replace_sddm()
-        sddm = m.SDDM_PAMS[0]
+        # between must not become the accepted before-image. Files that appear (.pacnew)
+        # count as changes too.
         for label, change, path in (
                 ('config', lambda: m.CONFIG.write_bytes(m.CONFIG.read_bytes() + b'# edited\n'), m.CONFIG),
-                ('new pacnew', lambda: m.pacnew(m.SYSTEM_LOGIN).write_bytes(b'new'), m.pacnew(m.SYSTEM_LOGIN)),
-                ('sddm mode', lambda: sddm.chmod(0o600), sddm)):
+                ('new pacnew', lambda: m.pacnew(m.SYSTEM_LOGIN).write_bytes(b'new'), m.pacnew(m.SYSTEM_LOGIN))):
             with self.subTest(label):
                 original = m.administrator
                 def administrator(user):
@@ -2106,14 +1726,12 @@ class CompanionTest(unittest.TestCase):
                     with self.assertRaisesRegex(m.Error, f'{path} changed while setup was checking it'):
                         self.setup()
                 self.assertFalse(m.STATE.exists()); self.assertFalse(m.PAM.exists())
-                self.replace_sddm()
                 m.pacnew(m.SYSTEM_LOGIN).unlink(missing_ok=True)
                 m.CONFIG.write_bytes(self.before[m.CONFIG])
-        m.pacsave(m.SDDM_PAMS[0]).unlink(); m.pacsave(m.SDDM_PAMS[1]).unlink()
-        saved = m.pacsave(sddm)
-        with self.changed_before_transaction(saved, b'appeared\n'):
-            with self.assertRaisesRegex(m.Error, f'{saved} changed while setup was checking it'): self.setup()
-        saved.unlink()
+        appeared = m.pacnew(m.SYSTEM_AUTH)
+        with self.changed_before_transaction(appeared, b'appeared\n'):
+            with self.assertRaisesRegex(m.Error, f'{appeared} changed while setup was checking it'): self.setup()
+        appeared.unlink()
         self.setup()
 
     def test_rollback_refuses_an_undo_it_could_not_complete(self):
@@ -2126,55 +1744,7 @@ class CompanionTest(unittest.TestCase):
             with self.assertRaisesRegex(m.Error, f'Extended ACL refused .*: {parent}$'): m.rollback()
         self.assertEqual(m.STATE.read_bytes(), state); self.assertTrue(m.RECOVERY_ACCOUNT.exists())
         self.assertFalse(m.journal_path().exists())
-        # A directory record holds owner and mode only: never remove one with an ACL.
-        directory = m.COPY_THEME
-        with self.acl_on((directory, 'system.posix_acl_access')):
-            with self.assertRaisesRegex(m.Error, f'Extended ACL refused .*: {directory}$'): m.rollback()
-        self.assertTrue(directory.is_dir()); self.assertEqual(m.STATE.read_bytes(), state)
         m.rollback()
-
-    def test_setup_refuses_a_theme_copy_that_appears_after_its_checks(self):
-        original = m.transact
-        def transact(*args, **kwargs):
-            m.COPY_THEME.mkdir(); (m.COPY_THEME / 'logo.png').write_bytes(b'planted')
-            return original(*args, **kwargs)
-        with patch.object(m, 'transact', transact):
-            with self.assertRaisesRegex(m.Error, f'{m.COPY_THEME / "logo.png"} changed while setup'): self.setup()
-        self.assertEqual((m.COPY_THEME / 'logo.png').read_bytes(), b'planted'); self.assertFalse(m.STATE.exists())
-
-    def test_rollback_and_recover_refuse_to_recreate_a_directory_under_a_default_acl(self):
-        self.setup()
-        state = m.STATE.read_bytes()
-        themes = m.COPY_THEME.parent
-        with self.acl_on((themes, 'system.posix_acl_default')):
-            with self.assertRaisesRegex(m.Error, f'Extended ACL refused .*: {themes}$'): m.rollback()
-        self.assertEqual(m.STATE.read_bytes(), state); self.assertTrue(m.COPY_THEME.is_dir())
-        # Interrupted after removing the theme copy: recover would recreate the directory.
-        original = m.unlink_durable
-        def crash(path, missing_ok=False):
-            if path == m.STATE: raise KeyboardInterrupt
-            return original(path, missing_ok=missing_ok)
-        with patch.object(m, 'unlink_durable', crash):
-            with self.assertRaises(KeyboardInterrupt): m.rollback()
-        self.assertFalse(m.COPY_THEME.exists())
-        with self.acl_on((themes, 'system.posix_acl_default')):
-            with self.assertRaisesRegex(m.Error, f'Extended ACL refused .*: {themes}$'): m.recover()
-        self.assertFalse(m.COPY_THEME.exists()); self.assertTrue(m.journal_path().exists())
-        m.recover()
-        self.assertTrue(m.COPY_THEME.is_dir()); m.doctor()
-
-    def test_recover_refuses_to_change_a_directory_with_an_acl(self):
-        original = m.atomic
-        def crash(path, data, mode, *owner):
-            if path == m.STATE: raise KeyboardInterrupt
-            return original(path, data, mode, *owner)
-        with patch.object(m, 'atomic', crash):
-            with self.assertRaises(KeyboardInterrupt): self.setup()
-        with self.acl_on((m.COPY_THEME, 'system.posix_acl_access')):
-            with self.assertRaisesRegex(m.Error, f'Extended ACL refused .*: {m.COPY_THEME}$'): m.recover()
-        self.assertTrue(m.COPY_THEME.is_dir()); self.assertTrue(m.journal_path().exists())
-        m.recover()
-        self.assertFalse(m.COPY_THEME.exists())
 
     def test_repair_and_rollback_refuse_files_changed_after_their_checks(self):
         self.setup()
@@ -2205,15 +1775,6 @@ class CompanionTest(unittest.TestCase):
                 self.assertEqual(m.STATE.read_bytes(), state)
             m.CONFIG.chmod(0o644)
         m.repair(); m.doctor()
-
-    def test_doctor_reports_an_sddm_pacsave_after_setup(self):
-        self.setup()
-        for path in m.SDDM_PAMS:
-            with self.subTest(path.name):
-                m.pacsave(path).write_bytes(self.sddm_fixture('omarchy', path.name))
-                with self.assertRaisesRegex(m.Error, f'{m.pacsave(path)} exists: replacing sddm'): m.doctor()
-                m.pacsave(path).unlink()
-        m.doctor()
 
     def test_setup_says_when_the_account_has_not_signed_in(self):
         with patch.object(m.pwd, 'getpwuid', side_effect=KeyError(123456)):
@@ -2270,7 +1831,7 @@ class CompanionTest(unittest.TestCase):
 
     # In-place upgrade from the previous release.
 
-    def previous_setup(self, theme=b'// previous release theme\n', pam=None, admin=False, apply_policy=False):
+    def previous_setup(self, pam=None, admin=False, apply_policy=False):
         """A setup as a synthetic previous release left it: its version in the state, and
         its own bytes in each output upgrade may rewrite (None: unchanged this release)."""
         with patch.object(m, 'validate_sudo_rule'): self.setup(admin)
@@ -2278,8 +1839,7 @@ class CompanionTest(unittest.TestCase):
             m.policy(True)
         state = m.load_state()
         previous = {'plugin-files': m.manifest('fixed-plugin')['files'], 'version': '0.0.9'}
-        for path, name, data in ((m.COPY_THEME / 'Main.qml', 'sddm-conversation', theme),
-                                 (m.PAM, 'lock-pam', pam)):
+        for path, name, data in ((m.PAM, 'lock-pam', pam),):
             entry = next(item for item in state['files'] if Path(item['path']) == path)
             if data is not None:
                 path.write_bytes(data)
@@ -2294,46 +1854,45 @@ class CompanionTest(unittest.TestCase):
         return previous
 
     def assert_upgrade_refused(self, message):
-        paths = (m.STATE, m.PAM, m.PIN_PAM, m.CONFIG, m.COPY_THEME / 'Main.qml')
+        paths = (m.STATE, m.PAM, m.PIN_PAM, m.CONFIG)
         before = {path: m.read(path) for path in paths}
         with self.assertRaisesRegex(m.Error, message): m.upgrade()
         self.assertEqual({path: m.read(path) for path in paths}, before)
         self.assertFalse(m.journal_path().exists())
 
     def test_upgrade_moves_the_previous_release_in_place(self):
-        previous = self.previous_setup()
+        previous = self.previous_setup(pam=b'# previous release lock service\n')
         before = m.load_state(any_version=True)
         for action in (m.doctor, m.repair, lambda: m.policy(True), self.setup):
             with self.subTest(action=action):
                 with self.assertRaisesRegex(m.Error, f'written by companion {previous["version"]}.*run upgrade$'):
                     action()
         m.upgrade()
-        m.require_no_live_locker.assert_not_called()  # Only the theme copy changed.
+        m.require_no_live_locker.assert_called_once_with()  # It replaced the lock service.
         state = m.load_state()
         self.assertEqual(state['version'], m.VERSION)
-        theme = m.COPY_THEME / 'Main.qml'
-        self.assertEqual(theme.read_bytes(), m.patch_source('sddm-conversation', (m.THEME / 'Main.qml').read_bytes()))
-        self.assertEqual(theme.stat().st_mode & 0o777, 0o644)
-        # Only the theme copy's hash moved: every restore target is as setup recorded it.
+        self.assertEqual(m.digest(m.PAM.read_bytes()), m.manifest('lock-pam')['after'])
+        self.assertEqual(m.PAM.stat().st_mode & 0o777, 0o644)
+        # Only the lock service's hash moved: every restore target is as setup recorded it.
         self.assertEqual({key: value for key, value in state.items() if key not in ('version', 'files')},
                          {key: value for key, value in before.items() if key not in ('version', 'files')})
         self.assertEqual([new['path'] for old, new in zip(before['files'], state['files']) if old != new],
-                         [str(theme)])
-        new_theme = next(item for item in state['files'] if item['path'] == str(theme))
-        self.assertIsNone(new_theme['restore'])
+                         [str(m.PAM)])
+        new_pam = next(item for item in state['files'] if item['path'] == str(m.PAM))
+        self.assertIsNone(new_pam['restore'])
         m.doctor()
         m.upgrade()  # Already this release: verified, nothing written.
         self.assertIn(f'Already at companion {m.VERSION}; no changes', m.sys.stdout.getvalue())
         m.rollback()
-        self.assertFalse(m.STATE.exists()); self.assertFalse(m.COPY_THEME.exists()); self.assertFalse(m.PAM.exists())
+        self.assertFalse(m.STATE.exists()); self.assertFalse(m.PAM.exists())
         self.assertEqual(m.CONFIG.read_bytes(), self.before[m.CONFIG])
 
     def test_upgrade_skips_releases_from_any_listed_one(self):
         previous = self.previous_setup()
         # Two releases since the one that wrote this setup: each is listed with its own outputs.
         self.releases = {'0.0.7': previous,
-                         '0.0.8': dict(previous, **{'sddm-conversation': 'c' * 64}),
-                         '0.0.9': dict(previous, **{'sddm-conversation': 'd' * 64})}
+                         '0.0.8': dict(previous, **{'lock-pam': 'c' * 64}),
+                         '0.0.9': dict(previous, **{'lock-pam': 'd' * 64})}
         state = m.load_state(any_version=True); state['version'] = '0.0.7'; m.save_state(state)
         with self.assertRaisesRegex(m.Error, r'written by companion 0\.0\.7, not .*; run upgrade$'): m.doctor()
         m.upgrade()
@@ -2341,35 +1900,8 @@ class CompanionTest(unittest.TestCase):
         m.doctor()
         self.assertIn('upgraded from companion 0.0.7', m.sys.stdout.getvalue())
 
-    def test_upgrade_moves_a_real_0_6_0_setup(self):
-        """0.6.0 wrote the same state format and managed files; only its theme copy differs."""
-        self.setup()
-        work = self.base / 'theme-0.6.0'; work.mkdir()
-        (work / 'Main.qml').write_bytes((ROOT / 'tests/fixtures/Main.qml').read_bytes())
-        subprocess.run(['/usr/bin/patch', '--batch', '--fuzz=0', '-p1', '-d', str(work)], check=True,
-                       capture_output=True, input=(ROOT / 'tests/fixtures/sddm-conversation-0.6.0.patch').read_bytes())
-        old_theme = (work / 'Main.qml').read_bytes()
-        listed = m.older_release('0.6.0')
-        self.assertEqual(m.digest(old_theme), listed['sddm-conversation'])
-        self.assertEqual(listed['lock-pam'], m.manifest('lock-pam')['after'])
-        theme = m.COPY_THEME / 'Main.qml'
-        theme.write_bytes(old_theme)
-        state = m.load_state()
-        before = [dict(item) for item in state['files']]
-        next(item for item in state['files'] if item['path'] == str(theme))['after'] = m.digest(old_theme)
-        state['version'] = '0.6.0'; m.save_state(state)
-        with self.assertRaisesRegex(m.Error, 'written by companion 0.6.0, not .*; run upgrade$'): m.doctor()
-        m.require_no_live_locker.side_effect = m.Error('A graphical session remains active')
-        m.upgrade()  # Live: the lock service is unchanged.
-        self.assertEqual(theme.read_bytes(), m.patch_source('sddm-conversation', (m.THEME / 'Main.qml').read_bytes()))
-        self.assertEqual(m.load_state()['files'], before)
-        m.doctor()
-        m.require_no_live_locker.side_effect = None
-        m.rollback()
-        self.assertFalse(m.COPY_THEME.exists()); self.assertEqual(m.CONFIG.read_bytes(), self.before[m.CONFIG])
-
     def test_upgrade_with_unchanged_outputs_only_restamps_the_state(self):
-        self.previous_setup(theme=None)
+        self.previous_setup()
         atomic, written = m.atomic, []
         def record(path, *args):
             written.append(path)
@@ -2403,7 +1935,7 @@ class CompanionTest(unittest.TestCase):
 
     def test_live_upgrade_needs_a_logout_only_to_replace_the_lock_service(self):
         live = m.Error('A graphical session or locker is running, or session state is unknown')
-        for name, pam, refused in (('theme copy only', None, False),
+        for name, pam, refused in (('lock service unchanged', None, False),
                                    ('lock service too', b'# previous release lock service\n', True)):
             with self.subTest(name):
                 self.previous_setup(pam=pam)
@@ -2416,21 +1948,8 @@ class CompanionTest(unittest.TestCase):
                 m.require_no_live_locker.side_effect = None
                 m.rollback()
 
-    def test_reboot_is_required_only_after_a_native_change_since_boot(self):
-        newest = max(path.lstat().st_ctime for path in (*m.NATIVE_EXECUTABLES, *(file for directory in m.NATIVE_COMPONENTS for file in directory.rglob('*'))))
-        with patch.object(m, 'boot_time', return_value=int(newest) + 1):
-            self.assertFalse(m.native_changed_since_boot())
-            with self.assertRaises(SystemExit) as exit: m.main(['reboot-required'])
-            self.assertEqual(exit.exception.code, 1)
-        with patch.object(m, 'boot_time', return_value=int(newest) - 1):
-            self.assertTrue(m.native_changed_since_boot())
-            m.main(['reboot-required'])
-            self.previous_setup()
-            m.upgrade()
-            self.assertIn("reboot (don't just log out)", m.sys.stdout.getvalue())
-
     def test_upgrade_rewrites_a_previous_lock_service(self):
-        self.previous_setup(theme=None, pam=b'# previous release lock service\n')
+        self.previous_setup(pam=b'# previous release lock service\n')
         m.upgrade()
         m.require_no_live_locker.assert_called_once_with()
         self.assertEqual(m.digest(m.PAM.read_bytes()), m.manifest('lock-pam')['after'])
@@ -2447,22 +1966,18 @@ class CompanionTest(unittest.TestCase):
 
     def test_upgrade_refuses_anything_the_previous_release_did_not_write(self):
         previous = self.previous_setup()
-        theme = m.COPY_THEME / 'Main.qml'
-        old_theme, old_pin, old_login = theme.read_bytes(), m.PIN_PAM.read_bytes(), m.SYSTEM_LOGIN.read_bytes()
-        extra = m.COPY_THEME / 'unexpected.qml'
+        old_pam, old_pin, old_login = m.PAM.read_bytes(), m.PIN_PAM.read_bytes(), m.SYSTEM_LOGIN.read_bytes()
         cases = [
-            ('theme copy edited', f'managed drift: {theme}',
-             lambda: theme.write_bytes(b'edited'), lambda: theme.write_bytes(old_theme)),
-            ('theme copy mode', f'managed drift: {theme}', lambda: theme.chmod(0o600), lambda: theme.chmod(0o644)),
+            ('lock service edited', f'managed drift: {m.PAM}',
+             lambda: m.PAM.write_bytes(b'edited'), lambda: m.PAM.write_bytes(old_pam)),
+            ('lock service mode', f'managed drift: {m.PAM}', lambda: m.PAM.chmod(0o600), lambda: m.PAM.chmod(0o644)),
             ('other managed file', f'managed drift: {m.PIN_PAM}',
              lambda: m.PIN_PAM.write_bytes(b'edited'), lambda: m.PIN_PAM.write_bytes(old_pin)),
             ('deleted managed file', f'managed drift: {m.PIN_PAM}',
              m.PIN_PAM.unlink, lambda: (m.PIN_PAM.write_bytes(old_pin), m.PIN_PAM.chmod(0o644))),
-            ('recorded theme from another release', f'{theme} is not what companion 0.0.9 wrote',
-             lambda: previous.update({'sddm-conversation': 'f' * 64}),
-             lambda: previous.update({'sddm-conversation': m.digest(old_theme)})),
-            ('extra theme file', 'Unexpected companion theme entry',
-             lambda: extra.write_bytes(b'operator asset'), extra.unlink),
+            ('recorded lock service from another release', f'{m.PAM} is not what companion 0.0.9 wrote',
+             lambda: previous.update({'lock-pam': 'f' * 64}),
+             lambda: previous.update({'lock-pam': m.digest(old_pam)})),
             ('watched system-login', 'Watched file changed(.|\n)*run rollback, then setup',
              lambda: m.SYSTEM_LOGIN.write_bytes(old_login + b'# aad-tool\n'),
              lambda: m.SYSTEM_LOGIN.write_bytes(old_login)),
@@ -2493,9 +2008,8 @@ class CompanionTest(unittest.TestCase):
         m.upgrade(); m.doctor()
 
     def test_failed_or_interrupted_upgrade_is_undone(self):
-        self.previous_setup()
-        theme = m.COPY_THEME / 'Main.qml'
-        old = (m.STATE.read_bytes(), theme.read_bytes())
+        self.previous_setup(pam=b'# previous release lock service\n')
+        old = (m.STATE.read_bytes(), m.PAM.read_bytes())
         atomic, failed = m.atomic, []
         def fail(path, *args):
             if path == m.STATE and not failed:
@@ -2504,12 +2018,12 @@ class CompanionTest(unittest.TestCase):
             return atomic(path, *args)
         with patch.object(m, 'atomic', fail):
             with self.assertRaisesRegex(m.Error, 'Upgrade failed and was undone'): m.upgrade()
-        self.assertEqual((m.STATE.read_bytes(), theme.read_bytes()), old)
+        self.assertEqual((m.STATE.read_bytes(), m.PAM.read_bytes()), old)
         self.crash_at_journal_unlink(m.upgrade)
-        self.assertNotEqual(theme.read_bytes(), old[1])
+        self.assertNotEqual(m.PAM.read_bytes(), old[1])
         with self.assertRaisesRegex(m.Error, 'run recover'): m.upgrade()
         m.recover()
-        self.assertEqual((m.STATE.read_bytes(), theme.read_bytes()), old)
+        self.assertEqual((m.STATE.read_bytes(), m.PAM.read_bytes()), old)
         m.upgrade(); m.doctor()
 
     def test_upgrade_is_a_root_command(self):
@@ -2530,12 +2044,9 @@ class CompanionTest(unittest.TestCase):
     def test_upgrade_notice_names_the_step_left_and_never_fails(self):
         self.assertEqual(self.notice(), '')  # Not set up.
         self.setup()
-        later = patch.object(m, 'boot_time', return_value=2 ** 40)
-        with later:
-            self.assertEqual(self.notice(), '')
-        self.assertIn('reboot (not just log out)', self.notice())  # Fixture files postdate any boot.
+        self.assertEqual(self.notice(), '')
         state = m.load_state(); state['version'] = '0.0.9'; m.save_state(state)
-        self.releases = {'0.0.9': {'sddm-conversation': 'a' * 64, 'lock-pam': 'b' * 64, 'plugin-files': {}}}
+        self.releases = {'0.0.9': {'lock-pam': 'b' * 64, 'plugin-files': {}}}
         manifest = m.manifest
         with patch.object(m, 'manifest', lambda name: self.releases if name == 'releases' else manifest(name)):
             self.assertIn('setup is from 0.0.9. Run sudo omarchy-himmelblau upgrade before rebooting', self.notice())
@@ -2557,7 +2068,7 @@ class CompanionTest(unittest.TestCase):
         service = directory / 'plugin/Service.qml'
         original = service.read_bytes()
         older = original + b'// release 0.0.8\n'
-        releases = {'0.0.8': {'sddm-conversation': 'a' * 64, 'lock-pam': 'b' * 64,
+        releases = {'0.0.8': {'lock-pam': 'b' * 64,
                               'plugin-files': dict(m.manifest('fixed-plugin')['files'],
                                                    **{'plugin/Service.qml': m.digest(older)})}}
         manifest = m.manifest
@@ -2572,7 +2083,7 @@ class CompanionTest(unittest.TestCase):
     def test_status_says_when_the_lock_service_waits_for_a_root_upgrade(self):
         self.setup()
         old = b'# an older release lock service\n'
-        releases = {'0.0.9': {'sddm-conversation': 'a' * 64, 'lock-pam': m.digest(old), 'plugin-files': {}}}
+        releases = {'0.0.9': {'lock-pam': m.digest(old), 'plugin-files': {}}}
         manifest = m.manifest
         stat = Path.stat
         def root_owned(path, *args, **kwargs):

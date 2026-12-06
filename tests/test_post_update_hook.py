@@ -20,7 +20,6 @@ exec "$@"''',
 --version) echo 9.9.9 ;;
 upgrade) cat "$STATE/upgrade-output"; exit "$(cat "$STATE/upgrade-status")" ;;
 check-plugin) [ -e "$STATE/installed-current" ] ;;
-reboot-required) [ -e "$STATE/reboot" ] ;;
 status) [ -e "$STATE/installed-current" ] || { echo "Fixed lock plugin 9.9.8 needs updating to 9.9.9"; exit 1; } ;;
 esac''',
     # The hook must never update the plugin or restart the shell itself.
@@ -96,13 +95,13 @@ class PostUpdateHookTest(unittest.TestCase):
         self.assertNotIn('notify-send', names)
 
     def test_refusals_and_missing_sudo_are_reported_and_the_rest_still_runs(self):
-        self.given('installed-current', 'reboot')
+        self.given('installed-current')
         self.upgrade('A graphical session or locker is running, or session state is unknown. This upgrade '
                      'replaces the lock PAM service: log out of every graphical session and run it from a '
                      'text console', 1)
         out, names, calls = self.run_hook()
         self.assertIn('Work sign-in upgrade did not run: A graphical session', out)
-        self.assertIn('omarchy-state set reboot-required', calls)
+        self.assertNotIn('omarchy-state', names)
         self.given('sudo-denied')
         (self.state / 'calls').unlink()
         out, names, _ = self.run_hook()

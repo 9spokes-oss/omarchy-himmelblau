@@ -1,10 +1,9 @@
-# Prints the step a companion or native SDDM upgrade leaves, if any. Read-only.
+# Prints the step a companion upgrade leaves, if any. Read-only.
 [Trigger]
 Operation = Install
 Operation = Upgrade
 Type = Package
 Target = omarchy-himmelblau
-Target = sddm-himmelblau
 
 [Action]
 Description = Checking the Entra sign-in setup against the installed companion...

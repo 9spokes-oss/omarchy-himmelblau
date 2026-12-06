@@ -1,9 +1,8 @@
 """Every version pin agrees with its one source.
 
-Sources: `manifest.json` for the plugin (generate.py copies it into patches.json), the
-`VERSION` constant in src/omarchy_himmelblau.py for the companion, and the native
-PKGBUILD's pkgver-pkgrel for sddm-himmelblau (finish-release.py reads it from there).
-The installed companion cannot read a PKGBUILD, so the copies it needs are checked here.
+Sources: `manifest.json` for the plugin (generate.py copies it into patches.json) and the
+`VERSION` constant in src/omarchy_himmelblau.py for the companion. The installed companion
+cannot read a PKGBUILD, so the copies it needs are checked here.
 """
 import importlib.util
 import json
@@ -29,24 +28,14 @@ class VersionPinTest(unittest.TestCase):
         self.assertEqual(m.VERSION, plugin)
         self.assertEqual(pkgbuild('packaging/PKGBUILD', 'pkgver'), m.VERSION)
 
-    def test_native_version_agrees(self):
-        native = 'packaging/sddm-himmelblau/PKGBUILD'
-        pkgver = pkgbuild(native, 'pkgver')
-        self.assertEqual(f"{pkgver}-{pkgbuild(native, 'pkgrel')}", m.NATIVE_VERSION)
-        depends = re.findall(r"'sddm-himmelblau=([^']+)'", (ROOT / 'packaging/PKGBUILD').read_text())
-        self.assertEqual(depends, [m.NATIVE_VERSION])
-        provenance = json.loads((ROOT / 'packaging/sddm-himmelblau/provenance.json').read_text())
-        self.assertEqual(provenance['baseline_tag'], 'v' + pkgver)
-
-
     def test_upgrade_releases_are_older_releases(self):
         releases = json.loads((ROOT / 'assets/patches.json').read_text())['releases']
         number = lambda version: tuple(int(part) for part in version.split('.'))
-        self.assertTrue(releases)
+        # Empty until a release after 0.7.0: earlier releases set up Omarchy 4.5's SDDM.
         for version, entry in releases.items():
             self.assertLess(number(version), number(m.VERSION))
-            for name in ('sddm-conversation', 'lock-pam'):
-                self.assertRegex(entry[name], '^[0-9a-f]{64}$')
+            self.assertGreaterEqual(number(version), (0, 7, 0))
+            self.assertRegex(entry['lock-pam'], '^[0-9a-f]{64}$')
             self.assertTrue(all(isinstance(value, str) for value in entry['plugin-files'].values()))
 
 if __name__ == '__main__':
