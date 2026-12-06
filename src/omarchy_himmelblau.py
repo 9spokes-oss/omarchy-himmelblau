@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 VERSION = '0.7.0'
 ASSETS = Path('/usr/share/omarchy-himmelblau')
@@ -47,6 +48,13 @@ AAD_TOOL_LINES = (
 PAM = Path('/etc/pam.d/omarchy-himmelblau-lock-password')
 LOCK = Path('/usr/share/omarchy/shell/plugins/lock/Service.qml')
 CONFIG = Path('/etc/himmelblau/himmelblau.conf')
+# Omarchy 4.6's login: greetd, configured by omarchy-system-login (it rewrites the whole
+# file). The companion only reads it.
+GREETD_CONFIG = Path('/etc/greetd/config.toml')
+# Omarchy's omarchy-settings copies its own nsswitch.conf over this one on every install
+# or upgrade, dropping the himmelblau sources the himmelblau package added.
+NSSWITCH = Path('/etc/nsswitch.conf')
+NSS_DATABASES = ('passwd', 'group', 'shadow')
 SUDOERS = Path('/etc/sudoers.d/90-himmelblau-user')
 RECOVERY_ACCOUNT = Path('/etc/omarchy-himmelblau/recovery-account')
 PIN_PAM = Path('/etc/pam.d/omarchy-himmelblau-pin-change')
@@ -661,6 +669,9 @@ def setup(domain, user, admin=False):
     # Before any check: every file setup may write or delete, as it is now.
     seen = snapshot([RECOVERY_ACCOUNT, PAM, PIN_PAM, SYSTEM_AUTH, SYSTEM_LOGIN, CONFIG,
                      SUDOERS, *map(pacnew, (SYSTEM_AUTH, SYSTEM_LOGIN))])
+    require_no_autologin()
+    for issue in nss_issues():
+        raise Error(issue)
     version = installed_pambase()
     release = pambase_release(version)
     for path in (SYSTEM_AUTH, SYSTEM_LOGIN):
@@ -965,6 +976,52 @@ def pambase_issues(state):
     return issues
 
 
+def greetd_autologin():
+    """The user greetd starts a session for at boot without authenticating them (its
+    [initial_session]), or None. Parsed as greetd parses it: TOML."""
+    data = read(GREETD_CONFIG)
+    if data is None:
+        raise Error(f'{GREETD_CONFIG} is missing: this companion supports only the greetd '
+                    'login of Omarchy 4.6')
+    try:
+        config = tomllib.loads(data.decode())
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        raise Error(f'Unreadable {GREETD_CONFIG}') from None
+    session = config.get('initial_session')
+    if session is None:
+        return None
+    user = session.get('user') if isinstance(session, dict) else None
+    return user if isinstance(user, str) and user else 'an unnamed user'
+
+
+def require_no_autologin():
+    # Autologin starts a session without pam_authenticate: no Entra token, and the lock
+    # screen gets no faillock tally for that session. Omarchy turns it on for every
+    # encrypted install, and omarchy-system-login --reset or a factory reset can turn it
+    # back on, so doctor keeps checking.
+    user = greetd_autologin()
+    if user is not None:
+        raise Error(f'greetd autologin is configured ({GREETD_CONFIG} [initial_session] signs '
+                    f'in {user} at boot without a password); it is unsupported with Entra '
+                    'sign-in. Turn it off with: sudo omarchy-system-login --no-autologin')
+
+
+def nss_issues():
+    """Whether NSS asks Himmelblau for accounts; without it no Entra account resolves."""
+    sources = {}
+    for line in (read(NSSWITCH) or b'').decode('utf-8', errors='replace').splitlines():
+        database, colon, rest = line.split('#', 1)[0].partition(':')
+        if colon:
+            sources[database.strip()] = rest.split()
+    missing = [name for name in NSS_DATABASES if 'himmelblau' not in sources.get(name, [])]
+    if not missing:
+        return []
+    return [f'{NSSWITCH} has no himmelblau source for {", ".join(missing)}, so Entra accounts '
+            'cannot sign in. An omarchy-settings install or upgrade replaces it with Omarchy\'s '
+            'own: add himmelblau after systemd on its passwd, group and shadow lines, then run '
+            'doctor']
+
+
 def require_complete_configuration(domain, user, apply_policy=False):
     current = read(CONFIG)
     if managed_config(current, domain, user, apply_policy) != current:
@@ -979,7 +1036,12 @@ def verify_root(state):
 
 
 def root_issues(state, *, in_transaction=False):
-    issues = []
+    # Each check reports on its own: a lost NSS source also fails the identity checks.
+    issues = nss_issues()
+    try:
+        require_no_autologin()
+    except Error as error:
+        issues.append(str(error))
     try:
         check_state_directory(allow_journal=in_transaction)
         check_identity(state)
@@ -1130,6 +1192,7 @@ def upgrade():
         raise Error(f'State was written by companion {state["version"]}; upgrade accepts '
                     f'{accepted}. Run rollback, then setup')
     seen = snapshot(root_targets(state))
+    require_no_autologin()
     principal = check_identity(state)
     check_admin_identity(state)
     configuration_scope(state['domain'], state['user'], state['apply_policy'])

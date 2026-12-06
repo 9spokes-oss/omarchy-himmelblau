@@ -1,21 +1,21 @@
 {
   "upstream_repository": "https://github.com/omacom/omarchy",
-  "upstream_commit": "14abc0762ce38547d1912061969df58962f6f10a",
+  "upstream_commit": "1b37ae97a9c2f52ed8ad156182f6b6505175d10e",
   "upstream_path": "shell/plugins/lock",
   "upstream_sha256": {
-    "Service.qml": "cf9da581ab749194d44d5f7f73dc028704373f59dd6b131a90b9c07419fed7c9",
-    "LockView.qml": "e5ec598e4dfafc0c6acb3ab8de1c3be810437ae943f6888fdcf1f92a6400876a",
+    "Service.qml": "62ee28db8469fe7e57d0b2f950077c483778416402a2ff0d2c06c3c8bf06fe3c",
+    "LockView.qml": "24b0833d34db9e6b21dc83460c31ddd011f7ac7ae2ddf8257d03e641bfb929bd",
     "FingerprintModel.js": "6684762de3e3b88445a165344a9093e8faedb0647137199f16ffd1861db6f87c",
     "poster.sh": "4941c8ae143a0ed0b226a6c54e1f94cbdd5937907cc01d0d0866c0cf34d916df",
     "lock-manifest.json": "58af8610a79045dfc09b541a5c2fdfd2e8886624549a49114ba424b4833cc546"
   },
   "patches": {
-    "lock-conversation.patch": "e06927d0b9a19fd1dd0a18af5d41413f08c6bd6edb45bf98162afdb69c1ecec5",
-    "lock-view.patch": "1abe780dee679f1c84ce8ad9b3638c9a5b851e5afa448fc00e3561d7ba907872"
+    "lock-conversation.patch": "c7070a2d9cbfa5070025f962172149936e75abe4aff41fb8d0ae179f3dfff31c",
+    "lock-view.patch": "1a98cf43a6423b672a80c5e9647747ac057d9483a9cd10b8247ee22da1b4883a"
   },
   "generated_sha256": {
-    "plugin/Service.qml": "1aeae646fe2fe8dc59e6b25969b1c89aecf573e1df5b44a3b4daa97bb4d32e4c",
-    "plugin/LockView.qml": "8369f3e5ada978ac16966c178dccb820c267e69e38c42351aea5b0e5e4bf5397",
+    "plugin/Service.qml": "1d03464617dbb8a094c5184b03f299bf63f23510535628fcca36e183d3d46cc3",
+    "plugin/LockView.qml": "2b50140bfc51312eb97e1bd7277704494ad749c0dd3a66f5c3d129ae914488d4",
     "plugin/FingerprintModel.js": "6684762de3e3b88445a165344a9093e8faedb0647137199f16ffd1861db6f87c",
     "plugin/poster.sh": "4941c8ae143a0ed0b226a6c54e1f94cbdd5937907cc01d0d0866c0cf34d916df",
     "plugin/LICENSE": "c9d4e8860cd7799a02e3dd574556afd4a3740aa340eb645134dc4c78a59b441c"

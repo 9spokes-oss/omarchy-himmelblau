@@ -8,9 +8,9 @@
 +  property string lockWarning: ""
 +
    property var shell: null
+   property var publishSessionLocked: null
    property string omarchyPath: ""
- 
-@@ -23,6 +26,10 @@
+@@ -24,6 +27,10 @@
    property bool authenticatingPassword: false
    property bool fingerprintAuthenticating: false
    property bool passwordPamConfigured: false
@@ -21,7 +21,7 @@
    property bool fingerprintConfigured: false
    property int fingerprintUnreachedStreak: 0
    property bool fingerprintAttemptReachedDevice: false
-@@ -47,7 +54,20 @@
+@@ -48,7 +55,20 @@
    property int knownScreenCount: 0
    property bool previewVisible: false
    property string enteredPassword: ""
@@ -43,7 +43,7 @@
    property string failureMessage: ""
    property int failedAttempts: 0
    property string backgroundPath: ""
-@@ -132,7 +152,7 @@
+@@ -140,7 +160,7 @@
    }
  
    function recoverStrandedLock() {
@@ -52,7 +52,7 @@
  
      strandedLock = false
      logEvent("lock-stranded: recovering")
-@@ -192,7 +212,9 @@
+@@ -200,7 +220,9 @@
  
    function resetAuthenticationState() {
      enteredPassword = ""
@@ -63,7 +63,7 @@
      failureMessage = ""
      failedAttempts = 0
      authenticatingPassword = false
-@@ -210,13 +232,37 @@
+@@ -218,13 +240,37 @@
      fingerprintRetryTimer.stop()
      fingerprintReachTimer.stop()
      fingerprintResumeTimer.stop()
@@ -104,7 +104,7 @@
        return false
      }
  
-@@ -225,6 +271,7 @@
+@@ -233,6 +279,7 @@
      armBlankTimer()
      logEvent("lock-requested")
      queueSessionLock()
@@ -112,7 +112,7 @@
  
      Qt.callLater(function() {
        root.refreshBackground()
-@@ -237,7 +284,10 @@
+@@ -245,7 +292,10 @@
    function finishUnlock() {
      if (!root.currentlyLocked()) return
  
@@ -123,15 +123,15 @@
      pendingSessionLock = false
      sessionLockStabilizeTimer.stop()
      pendingSessionLockTimer.stop()
-@@ -257,6 +307,7 @@
-   function runWake() {
+@@ -279,6 +329,7 @@
+     }
      if (!wakeProcess.running) wakeProcess.running = true
-     if (lockRequested) armBlankTimer()
+     if (lockRequested) armBlankTimer(delayMs)
 +    if (authenticatingPassword && awaitingPasswordResponse) conversationIdleTimer.restart()
      resumeFingerprint()
      nudgeFingerprint()
    }
-@@ -353,36 +404,226 @@
+@@ -375,40 +426,226 @@
      if (!blankProcess.running) blankProcess.running = true
    }
  
@@ -141,14 +141,14 @@
 +  function currentPasswordAttempt(context, attempt) {
 +    return authenticatingPassword && context === passwordPam && attempt === passwordAttempt
 +  }
- 
++
 +  function clearPasswordPrompt() {
 +    enteredPassword = ""
 +    awaitingPasswordResponse = false
 +    passwordResponseVisible = false
 +    passwordPrompt = ""
 +  }
-+
+ 
 +  function submitPassword(value) {
 +    if (!lockRequested) return
 +    var response = String(value || "")
@@ -217,10 +217,15 @@
 +    passwordNotices = notices
    }
  
+-  // onError and onCompleted can both fire; settle each password attempt once
+-  // and always clear pendingPassword even if the lock was already dismissed.
 -  function handlePasswordFailure() {
+-    if (!authenticatingPassword) return
+-
 +  function settlePasswordAttempt(context, attempt, success, cancelled) {
 +    if (!currentPasswordAttempt(context, attempt)) return
-+    authenticatingPassword = false
+     authenticatingPassword = false
+-    pendingPassword = ""
 +    passwordPam = null
 +    clearPasswordPrompt()
 +    passwordNotices = []
@@ -242,7 +247,10 @@
 +      runWake()
 +    }
 +  }
-+
+ 
+-    enteredPassword = ""
+-    failedAttempts += 1
+-    failureMessage = I18n.t("lock.authenticationFailed").arg(I18n.formatNumber(failedAttempts))
 +  function handlePasswordFailure(context, attempt) {
 +    settlePasswordAttempt(context, attempt, false, false)
 +  }
@@ -318,7 +326,7 @@
 +    }
 +    runWake()
 +  }
- 
++
 +  function stopPinRecovery(result) {
 +    var context = pinRecovery
 +    // A second stop (Esc again) must not restart the escalation.
@@ -364,18 +372,14 @@
 +    }
 +    recoveringPIN = false
 +    pinRecovery = null
-     authenticatingPassword = false
--    enteredPassword = ""
--    pendingPassword = ""
--    failedAttempts += 1
--    failureMessage = I18n.t("lock.authenticationFailed").arg(I18n.formatNumber(failedAttempts))
++    authenticatingPassword = false
 +    clearPasswordPrompt()
 +    context.destroy()
 +    // PIN replacement success NEVER unlocks. A new authentication is required.
      runWake()
    }
  
-@@ -514,6 +755,14 @@
+@@ -543,6 +780,14 @@
          fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
          fingerprintUnavailable: root.fingerprintUnavailable
          authenticatingPassword: root.authenticatingPassword
@@ -390,7 +394,7 @@
          failureMessage: root.failureMessage
          failedAttempts: root.failedAttempts
          inputEnabled: root.lockRequested
-@@ -564,25 +813,40 @@
+@@ -596,32 +841,40 @@
      }
    }
  
@@ -403,12 +407,19 @@
 -    onPamMessage: root.respondToPasswordPrompt()
 -
 -    onCompleted: function(result) {
--      root.authenticatingPassword = false
--      root.pendingPassword = ""
--
--      if (!root.lockRequested) return
--      if (result === PamResult.Success) root.finishUnlock()
--      else root.handlePasswordFailure()
+-      if (!root.authenticatingPassword) return
+-      if (!root.lockRequested) {
+-        root.authenticatingPassword = false
+-        root.pendingPassword = ""
+-        return
+-      }
+-      if (result === PamResult.Success) {
+-        root.authenticatingPassword = false
+-        root.pendingPassword = ""
+-        root.finishUnlock()
+-      } else {
+-        root.handlePasswordFailure()
+-      }
 +  Component {
 +    id: passwordPamFactory
 +    PamContext {
@@ -448,7 +459,7 @@
      }
    }
  
-@@ -710,7 +974,7 @@
+@@ -797,7 +1050,7 @@
    Process {
      id: posterProc
      property string sourcePath: ""
@@ -457,7 +468,7 @@
      stdout: StdioCollector { id: posterOutput; waitForEnd: true }
      onExited: function(exitCode) {
        if (sourcePath !== root.backgroundPath) {
-@@ -782,10 +1046,11 @@
+@@ -869,10 +1122,11 @@
          root.armBlankTimer(resumeMs)
          return
        }
@@ -471,7 +482,7 @@
      }
    }
  
-@@ -839,14 +1104,31 @@
+@@ -940,14 +1194,31 @@
      }
    }
  
@@ -504,7 +515,7 @@
      watchChanges: true
      printErrors: false
      onLoaded: root.passwordPamConfigured = true
-@@ -854,10 +1136,50 @@
+@@ -955,10 +1226,50 @@
      onFileChanged: reload()
    }
  
@@ -557,7 +568,7 @@
  
      strandedLock = false
      strandedLockResolved = false
-@@ -876,7 +1198,10 @@
+@@ -977,7 +1288,10 @@
      target: "lock"
  
      function lock(): string {
@@ -569,7 +580,7 @@
        // omarchy-system-sleep-lock asks for the lock before every suspend.
        if (root.currentlyLocked()) root.noteSleepRequested()
        if (!root.currentlyLocked() && !root.beginLock()) return "failed"
-@@ -896,9 +1221,14 @@
+@@ -1003,9 +1317,14 @@
          secure: sessionLock.secure,
          realScreens: root.realScreenCount(),
          passwordPam: root.passwordPamConfigured,

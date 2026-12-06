@@ -6,13 +6,13 @@
   },
   "lock-conversation": {
     "filename": "Service.qml",
-    "before": "cf9da581ab749194d44d5f7f73dc028704373f59dd6b131a90b9c07419fed7c9",
-    "after": "1aeae646fe2fe8dc59e6b25969b1c89aecf573e1df5b44a3b4daa97bb4d32e4c"
+    "before": "62ee28db8469fe7e57d0b2f950077c483778416402a2ff0d2c06c3c8bf06fe3c",
+    "after": "1d03464617dbb8a094c5184b03f299bf63f23510535628fcca36e183d3d46cc3"
   },
   "lock-view": {
     "filename": "LockView.qml",
-    "before": "e5ec598e4dfafc0c6acb3ab8de1c3be810437ae943f6888fdcf1f92a6400876a",
-    "after": "8369f3e5ada978ac16966c178dccb820c267e69e38c42351aea5b0e5e4bf5397"
+    "before": "24b0833d34db9e6b21dc83460c31ddd011f7ac7ae2ddf8257d03e641bfb929bd",
+    "after": "2b50140bfc51312eb97e1bd7277704494ad749c0dd3a66f5c3d129ae914488d4"
   },
   "system-auth-20260616-1": {
     "filename": "system-auth",
@@ -47,8 +47,8 @@
     "id": "9spokes.himmelblau-lock",
     "version": "0.7.0",
     "upstream": {
-      "Service.qml": "cf9da581ab749194d44d5f7f73dc028704373f59dd6b131a90b9c07419fed7c9",
-      "LockView.qml": "e5ec598e4dfafc0c6acb3ab8de1c3be810437ae943f6888fdcf1f92a6400876a",
+      "Service.qml": "62ee28db8469fe7e57d0b2f950077c483778416402a2ff0d2c06c3c8bf06fe3c",
+      "LockView.qml": "24b0833d34db9e6b21dc83460c31ddd011f7ac7ae2ddf8257d03e641bfb929bd",
       "FingerprintModel.js": "6684762de3e3b88445a165344a9093e8faedb0647137199f16ffd1861db6f87c",
       "poster.sh": "4941c8ae143a0ed0b226a6c54e1f94cbdd5937907cc01d0d0866c0cf34d916df",
       "manifest.json": "58af8610a79045dfc09b541a5c2fdfd2e8886624549a49114ba424b4833cc546"
@@ -56,13 +56,13 @@
     "files": {
       "manifest.json": "f5def978b268996db49e20c4a491d856fcfaaceca2fb38a1f2735d5dbd84bdbc",
       "plugin/UPSTREAM-LICENSE": "717ba1949502290f8e47688ae2e323acd06c8ca47aec9f7596b15f678c1af4a2",
-      "plugin/generate.py": "5bc7a670944aea7988ac5bc76d413fe1b12dca2e39da97d445425123f3bc2427",
-      "plugin/Service.qml": "1aeae646fe2fe8dc59e6b25969b1c89aecf573e1df5b44a3b4daa97bb4d32e4c",
-      "plugin/LockView.qml": "8369f3e5ada978ac16966c178dccb820c267e69e38c42351aea5b0e5e4bf5397",
+      "plugin/generate.py": "55ef587794a95315e9b81f499f81fdde0b550818c0c7979b3431c13801bb605c",
+      "plugin/Service.qml": "1d03464617dbb8a094c5184b03f299bf63f23510535628fcca36e183d3d46cc3",
+      "plugin/LockView.qml": "2b50140bfc51312eb97e1bd7277704494ad749c0dd3a66f5c3d129ae914488d4",
       "plugin/FingerprintModel.js": "6684762de3e3b88445a165344a9093e8faedb0647137199f16ffd1861db6f87c",
       "plugin/poster.sh": "4941c8ae143a0ed0b226a6c54e1f94cbdd5937907cc01d0d0866c0cf34d916df",
       "plugin/LICENSE": "c9d4e8860cd7799a02e3dd574556afd4a3740aa340eb645134dc4c78a59b441c",
-      "plugin/provenance.json": "383fad5634e9403d27de8333e969dc5f7a8fc1b3aef41e499eae90888f55bcc5"
+      "plugin/provenance.json": "1b05a33740797d45b5e9e5880a952dfe35b1bbcad3b1235d2b4087b6899fc27c"
     }
   }
 }

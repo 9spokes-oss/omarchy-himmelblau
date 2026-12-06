@@ -12,6 +12,35 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 PAM_STACK = ROOT / 'tests/pam-stack'
+# /etc/greetd/config.toml as `omarchy-system-login omarchy --autologin` writes it (4.6.0).
+GREETD_AUTOLOGIN = '''# The login screen and autologin, written by omarchy-system-login: run it
+# again to change them rather than editing this file.
+
+[terminal]
+vt = 1
+text_mode = false
+
+[general]
+service = "omarchy-login"
+
+[default_session]
+command = "/usr/share/omarchy/default/splash/greeter omarchy"
+user = "greeter"
+
+[initial_session]
+command = "/usr/share/omarchy/default/splash/login-session"
+user = "omarchy"
+'''
+# The same after `omarchy-system-login --no-autologin`.
+GREETD_LOGIN_SCREEN = GREETD_AUTOLOGIN[:GREETD_AUTOLOGIN.index('\n[initial_session]')]
+# Omarchy 4.6.0's nsswitch.conf databases, with the himmelblau package's sources.
+NSSWITCH_OMARCHY = '''passwd: files systemd
+group: files [SUCCESS=merge] systemd
+shadow: files systemd
+gshadow: files systemd
+hosts: mymachines mdns_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] files myhostname dns
+'''
+NSSWITCH_HIMMELBLAU = (NSSWITCH_OMARCHY.replace('systemd\n', 'systemd himmelblau\n', 3))
 spec = importlib.util.spec_from_file_location('companion', ROOT / 'src/omarchy_himmelblau.py')
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
@@ -32,6 +61,7 @@ class CompanionTest(unittest.TestCase):
             'PIN_PAM': 'etc/pam.d/omarchy-himmelblau-pin-change',
             'LOCK': 'usr/share/omarchy/shell/plugins/lock/Service.qml',
             'CONFIG': 'etc/himmelblau/himmelblau.conf',
+            'GREETD_CONFIG': 'etc/greetd/config.toml', 'NSSWITCH': 'etc/nsswitch.conf',
             'SUDOERS': 'etc/sudoers.d/90-himmelblau-user', 'LOCAL_PASSWD': 'etc/passwd',
             'SERVER_CONFIG': 'cache/generated.conf', 'CACHE_ALIAS': 'cache/himmelblaud',
             'CACHE_TARGET': 'cache/private/himmelblaud',
@@ -84,6 +114,9 @@ class CompanionTest(unittest.TestCase):
         m.CONFIG.write_text('# operator comment\n[global]\nconnection_timeout = 17\n\n[example.com]\ncustom = untouched\n')
         m.CONFIG.chmod(0o644)
         m.LOCAL_PASSWD.write_text('recovery:x:1000:1000::/home/recovery:/bin/bash\n')
+        m.GREETD_CONFIG.parent.mkdir(parents=True)
+        m.GREETD_CONFIG.write_text(GREETD_LOGIN_SCREEN)
+        m.NSSWITCH.write_text(NSSWITCH_HIMMELBLAU)
         self.before = {path: path.read_bytes() for path in [m.STOCK_PAM, m.LOCK, m.CONFIG]}
 
     def setup(self, admin=False):
@@ -813,6 +846,75 @@ class CompanionTest(unittest.TestCase):
         for path, before in self.before.items():
             self.assertEqual(path.read_bytes(), before)
         self.assertFalse(m.PAM.exists())
+
+    def assert_setup_wrote_nothing(self):
+        self.assertFalse(m.STATE.exists()); self.assertFalse(m.PAM.exists())
+        self.assertEqual(m.CONFIG.read_bytes(), self.before[m.CONFIG])
+        self.assertFalse(m.journal_path().exists())
+
+    def test_setup_refuses_greetd_autologin(self):
+        m.GREETD_CONFIG.write_text(GREETD_AUTOLOGIN)
+        with self.assertRaisesRegex(m.Error, r'greetd autologin is configured \(.*config.toml \[initial_session\] '
+                                    r'signs in omarchy at boot.*sudo omarchy-system-login --no-autologin$'):
+            self.setup()
+        self.assert_setup_wrote_nothing()
+        m.GREETD_CONFIG.write_text(GREETD_LOGIN_SCREEN)
+        self.setup(); m.doctor()
+
+    def test_greetd_autologin_is_read_as_toml(self):
+        for name, text, user in (
+                ('omarchy-system-login --no-autologin', GREETD_LOGIN_SCREEN, None),
+                ('commented out', GREETD_LOGIN_SCREEN + '\n# [initial_session]\n# user = "omarchy"\n', None),
+                ('autologin', GREETD_AUTOLOGIN, 'omarchy'),
+                ('inline table', 'initial_session = { command = "x", user = "bob" }\n' + GREETD_LOGIN_SCREEN, 'bob'),
+                ('no user', GREETD_LOGIN_SCREEN + '\n[initial_session]\ncommand = "x"\n', 'an unnamed user')):
+            with self.subTest(name):
+                m.GREETD_CONFIG.write_text(text)
+                self.assertEqual(m.greetd_autologin(), user)
+        m.GREETD_CONFIG.write_text('[initial_session\n')
+        with self.assertRaisesRegex(m.Error, 'Unreadable .*config.toml'): m.greetd_autologin()
+        m.GREETD_CONFIG.unlink()
+        with self.assertRaisesRegex(m.Error, 'missing: this companion supports only the greetd login of Omarchy 4.6'):
+            self.setup()
+        self.assert_setup_wrote_nothing()
+        m.GREETD_CONFIG.symlink_to(self.base / 'elsewhere.toml')
+        with self.assertRaisesRegex(m.Error, 'Symlink refused'): m.greetd_autologin()
+
+    def test_doctor_and_repair_report_autologin_turned_on_after_setup(self):
+        # omarchy-system-login --reset, provisioning and a factory reset rewrite config.toml.
+        self.setup()
+        m.GREETD_CONFIG.write_text(GREETD_AUTOLOGIN)
+        with self.assertRaisesRegex(m.Error, 'greetd autologin is configured'): m.doctor()
+        m.PAM.unlink()
+        with self.assertRaisesRegex(m.Error, 'Repair failed and was undone'): m.repair()
+        self.assertFalse(m.PAM.exists())
+        m.GREETD_CONFIG.write_text(GREETD_LOGIN_SCREEN)
+        m.repair(); m.doctor()
+
+    def test_setup_refuses_nsswitch_without_himmelblau(self):
+        m.NSSWITCH.write_text(NSSWITCH_OMARCHY)
+        with self.assertRaisesRegex(m.Error, r'nsswitch.conf has no himmelblau source for passwd, group, shadow, '
+                                    r'so Entra accounts cannot sign in\. An omarchy-settings install or upgrade'):
+            self.setup()
+        self.assert_setup_wrote_nothing()
+        m.NSSWITCH.write_text(NSSWITCH_HIMMELBLAU.replace('shadow: files systemd himmelblau', 'shadow: files systemd'))
+        with self.assertRaisesRegex(m.Error, 'no himmelblau source for shadow,'): self.setup()
+        m.NSSWITCH.write_text(NSSWITCH_HIMMELBLAU.replace('passwd: files systemd himmelblau',
+                                                          'passwd: files systemd # himmelblau'))
+        with self.assertRaisesRegex(m.Error, 'no himmelblau source for passwd,'): self.setup()
+        m.NSSWITCH.write_text(NSSWITCH_HIMMELBLAU)
+        self.setup(); m.doctor()
+
+    def test_doctor_names_an_nsswitch_reset_alongside_the_identity_failure(self):
+        self.setup()
+        m.NSSWITCH.write_text(NSSWITCH_OMARCHY)  # omarchy-settings upgrade
+        with patch.object(m.pwd, 'getpwnam', side_effect=KeyError('alice@example.com')):
+            with self.assertRaises(m.Error) as raised: m.doctor()
+        issues = str(raised.exception).split('\n')
+        self.assertTrue(issues[0].startswith(f'{m.NSSWITCH} has no himmelblau source'), issues)
+        self.assertIn('does not resolve through NSS', str(raised.exception))
+        m.NSSWITCH.write_text(NSSWITCH_HIMMELBLAU)
+        m.doctor()
 
     def missing_pam_root(self):
         self.setup()

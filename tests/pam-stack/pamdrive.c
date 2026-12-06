@@ -2,8 +2,9 @@
  *
  *   pamdrive SERVICE USER OP...
  *
- * OP is auth, account, chauthtok or session. Each runs against one PAM handle,
- * in order, and prints "result OP CODE" (the PAM_* name without the prefix).
+ * OP is auth, account, chauthtok, setcred (establish) or session. Each runs against
+ * one PAM handle, in order, and prints "result OP CODE" (the PAM_* name without the
+ * prefix). PAMDRIVE_TTY, when set, becomes PAM_TTY (pam_securetty reads it for root).
  * Conversation messages print as "prompt TEXT", "info TEXT" or "error TEXT".
  * Prompts are answered from PAMDRIVE_ANSWERS (comma-separated, the last answer
  * repeats); with no answers left a prompt fails the conversation. */
@@ -90,6 +91,9 @@ int main(int argc, char **argv)
         return 1;
     }
     pam_set_item(pamh, PAM_FAIL_DELAY, (const void *)no_delay);
+    const char *tty = getenv("PAMDRIVE_TTY");
+    if (tty != NULL && *tty)
+        pam_set_item(pamh, PAM_TTY, tty);
     for (int i = 3; i < argc; i++) {
         if (!strcmp(argv[i], "auth"))
             rc = pam_authenticate(pamh, 0);
@@ -97,6 +101,8 @@ int main(int argc, char **argv)
             rc = pam_acct_mgmt(pamh, 0);
         else if (!strcmp(argv[i], "chauthtok"))
             rc = pam_chauthtok(pamh, 0);
+        else if (!strcmp(argv[i], "setcred"))
+            rc = pam_setcred(pamh, PAM_ESTABLISH_CRED);
         else if (!strcmp(argv[i], "session"))
             rc = pam_open_session(pamh, 0);
         else {

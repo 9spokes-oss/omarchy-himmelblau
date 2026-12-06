@@ -8,10 +8,10 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM = '14abc0762ce38547d1912061969df58962f6f10a'
+UPSTREAM = '1b37ae97a9c2f52ed8ad156182f6b6505175d10e'  # v4.6.0
 ORIGINAL = {
-    'Service.qml': 'cf9da581ab749194d44d5f7f73dc028704373f59dd6b131a90b9c07419fed7c9',
-    'LockView.qml': 'e5ec598e4dfafc0c6acb3ab8de1c3be810437ae943f6888fdcf1f92a6400876a',
+    'Service.qml': '62ee28db8469fe7e57d0b2f950077c483778416402a2ff0d2c06c3c8bf06fe3c',
+    'LockView.qml': '24b0833d34db9e6b21dc83460c31ddd011f7ac7ae2ddf8257d03e641bfb929bd',
     'FingerprintModel.js': '6684762de3e3b88445a165344a9093e8faedb0647137199f16ffd1861db6f87c',
     'poster.sh': '4941c8ae143a0ed0b226a6c54e1f94cbdd5937907cc01d0d0866c0cf34d916df',
     'lock-manifest.json': '58af8610a79045dfc09b541a5c2fdfd2e8886624549a49114ba424b4833cc546',
