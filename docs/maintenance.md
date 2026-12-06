@@ -26,6 +26,9 @@ What 4.6 changed and what carried over:
   `nss-user-lookup.target` and `systemd-user-sessions`. Nothing pulls in
   `network-online.target`, so neither waits for the network. `himmelblaud` takes about
   28 s to start on these VMs, which delays the login screen.
+  The drop-in orders greetd after `himmelblaud` but doesn't pull it in, so only
+  `systemctl enable himmelblaud himmelblaud-tasks` starts it at boot; `setup` refuses
+  and `doctor` reports otherwise.
 - **Autologin.** The installer runs `omarchy-system-login <user> --autologin`, which
   adds `[initial_session]`. `setup` refuses it until `omarchy-system-login
   --no-autologin` removes it.

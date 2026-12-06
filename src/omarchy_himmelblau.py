@@ -55,6 +55,7 @@ GREETD_CONFIG = Path('/etc/greetd/config.toml')
 # or upgrade, dropping the himmelblau sources the himmelblau package added.
 NSSWITCH = Path('/etc/nsswitch.conf')
 NSS_DATABASES = ('passwd', 'group', 'shadow')
+SERVICES = ('himmelblaud.service', 'himmelblaud-tasks.service')
 SUDOERS = Path('/etc/sudoers.d/90-himmelblau-user')
 RECOVERY_ACCOUNT = Path('/etc/omarchy-himmelblau/recovery-account')
 PIN_PAM = Path('/etc/pam.d/omarchy-himmelblau-pin-change')
@@ -670,7 +671,7 @@ def setup(domain, user, admin=False):
     seen = snapshot([RECOVERY_ACCOUNT, PAM, PIN_PAM, SYSTEM_AUTH, SYSTEM_LOGIN, CONFIG,
                      SUDOERS, *map(pacnew, (SYSTEM_AUTH, SYSTEM_LOGIN))])
     require_no_autologin()
-    for issue in nss_issues():
+    for issue in nss_issues() + service_issues():
         raise Error(issue)
     version = installed_pambase()
     release = pambase_release(version)
@@ -1022,6 +1023,24 @@ def nss_issues():
             'doctor']
 
 
+def service_issues():
+    """Whether Himmelblau's daemons start at boot. Only their own enablement starts them:
+    greetd waits for himmelblaud when it is starting but doesn't pull it in."""
+    try:
+        result = run(['/usr/bin/systemctl', 'is-enabled', *SERVICES], check=False, text=True,
+                     timeout=10)
+        states = result.stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        states = []
+    if len(states) != len(SERVICES):
+        return ['Could not ask systemd whether himmelblaud and himmelblaud-tasks are enabled']
+    off = [f'{name} is {state}' for name, state in zip(SERVICES, states) if state != 'enabled']
+    if not off:
+        return []
+    return [f'{", ".join(off)}, so Entra accounts cannot sign in after a reboot. Enable them '
+            'with: sudo systemctl enable --now himmelblaud himmelblaud-tasks']
+
+
 def require_complete_configuration(domain, user, apply_policy=False):
     current = read(CONFIG)
     if managed_config(current, domain, user, apply_policy) != current:
@@ -1037,7 +1056,7 @@ def verify_root(state):
 
 def root_issues(state, *, in_transaction=False):
     # Each check reports on its own: a lost NSS source also fails the identity checks.
-    issues = nss_issues()
+    issues = nss_issues() + service_issues()
     try:
         require_no_autologin()
     except Error as error:

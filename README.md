@@ -99,6 +99,13 @@ can't sign in. `setup` refuses without `himmelblau` on the `passwd`, `group` and
 `shadow` lines, and `doctor` reports a reset. After an `omarchy-settings` update, add
 `himmelblau` after `systemd` on those three lines again, then run `doctor`.
 
+### Himmelblau daemons
+
+No display manager starts `himmelblaud`: greetd waits for it while it starts, but only
+its own enablement starts it at boot. `setup` refuses unless `himmelblaud` and
+`himmelblaud-tasks` are enabled, and `doctor` reports either one disabled, masked or
+missing.
+
 ### First sign-in and setup
 
 Before setup, the account must have signed in once through Himmelblau: until then

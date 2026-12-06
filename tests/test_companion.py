@@ -91,6 +91,9 @@ class CompanionTest(unittest.TestCase):
                 return SimpleNamespace(stdout='[]')
             if argv == ['/usr/bin/pacman', '-Q', 'pambase']:
                 return SimpleNamespace(stdout=f'pambase {self.pambase}\n')
+            if argv == ['/usr/bin/systemctl', 'is-enabled', *m.SERVICES]:
+                self.assertEqual(kw['env'], m.COMMAND_ENV)
+                return SimpleNamespace(stdout=self.services)
             return native_run(argv, **kw)
         commands = patch.object(m.subprocess, 'run', native_command)
         commands.start(); self.addCleanup(commands.stop)
@@ -107,6 +110,7 @@ class CompanionTest(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes((ROOT / 'tests/fixtures' / fixture).read_bytes())
         self.pambase = '20260616-1'
+        self.services = 'enabled\nenabled\n'
         for path in (m.SYSTEM_AUTH, m.SYSTEM_LOGIN):
             path.write_bytes((PAM_STACK / 'pristine' / path.name).read_bytes()); path.chmod(0o644)
         m.CONFIG.parent.mkdir(parents=True)
@@ -159,7 +163,8 @@ class CompanionTest(unittest.TestCase):
         self.setup()
         run = m.subprocess.run
         def command(argv, **kwargs):
-            self.assertEqual(argv, ['/usr/bin/pacman', '-Q', 'pambase'])
+            self.assertIn(argv, (['/usr/bin/pacman', '-Q', 'pambase'],
+                                 ['/usr/bin/systemctl', 'is-enabled', *m.SERVICES]))
             self.assertEqual(kwargs['env'], m.COMMAND_ENV)
             return run(argv, **kwargs)
         with patch.dict(os.environ, {'PATH':'/attacker', 'BASH_ENV':'/attacker'}), patch.object(m.subprocess, 'run', command):
@@ -666,7 +671,8 @@ class CompanionTest(unittest.TestCase):
         original = next(item.copy() for item in state['files'] if Path(item['path']) == m.CONFIG)
         original_run = m.subprocess.run
         def read_only_command(argv, **kwargs):
-            self.assertIn(argv[0], ('/usr/bin/patch', '/usr/bin/pacman'))
+            self.assertIn(argv[0], ('/usr/bin/patch', '/usr/bin/pacman', '/usr/bin/systemctl'))
+            self.assertNotIn('enable', argv)
             return original_run(argv, **kwargs)
         with patch.object(m.subprocess, 'run', side_effect=read_only_command):
             m.policy(True)
@@ -904,6 +910,23 @@ class CompanionTest(unittest.TestCase):
         with self.assertRaisesRegex(m.Error, 'no himmelblau source for passwd,'): self.setup()
         m.NSSWITCH.write_text(NSSWITCH_HIMMELBLAU)
         self.setup(); m.doctor()
+
+    def test_setup_refuses_and_doctor_reports_himmelblau_daemons_not_enabled(self):
+        self.services = 'disabled\nenabled\n'
+        with self.assertRaisesRegex(m.Error, r'^himmelblaud.service is disabled, so Entra accounts cannot '
+                                    r'sign in after a reboot\. Enable them with: sudo systemctl enable --now '
+                                    r'himmelblaud himmelblaud-tasks$'):
+            self.setup()
+        self.assert_setup_wrote_nothing()
+        self.services = 'enabled\nenabled\n'
+        self.setup(); m.doctor()
+        for states, message in [('enabled\nmasked\n', 'himmelblaud-tasks.service is masked,'),
+                                ('static\nnot-found\n', 'himmelblaud.service is static, himmelblaud-tasks.service is not-found,'),
+                                ('', 'Could not ask systemd'), ('enabled\n', 'Could not ask systemd')]:
+            self.services = states
+            with self.assertRaisesRegex(m.Error, message): m.doctor()
+        self.services = 'enabled\nenabled\n'
+        m.doctor()
 
     def test_doctor_names_an_nsswitch_reset_alongside_the_identity_failure(self):
         self.setup()
