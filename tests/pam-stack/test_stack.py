@@ -81,7 +81,7 @@ def stub(**stages):
     """stub(carol='auth=SUCCESS account=SUCCESS') style control lines."""
     lines = []
     for key, spec in stages.items():
-        user = {'carol': ENTRA, 'dave': NOSHELL, 'homer': HOMED}[key]
+        user = {'carol': ENTRA, 'dave': NOSHELL, 'homer': HOMED, 'greeter': GREETER}[key]
         for item in spec.split():
             stage, result = item.split('=')
             lines.append(f'{user} {stage} {result}')
@@ -409,10 +409,10 @@ class GreetdLoginScreen(StackTest):
     session, never authenticate. It must never reach Himmelblau, so the login screen
     still starts when himmelblaud is down (every stub stage fails here)."""
 
-    DOWN = ' '.join(f'{stage}=AUTHINFO_UNAVAIL' for stage in ('auth', 'account', 'session'))
+    DOWN = ' '.join(f'{stage}=AUTHINFO_UNAVAIL' for stage in ('auth', 'setcred', 'account', 'session'))
 
     def test_greeter_session_never_reaches_himmelblau(self):
-        stub(carol=self.DOWN, homer=self.DOWN)
+        stub(carol=self.DOWN, homer=self.DOWN, greeter=self.DOWN)
         run = drive('greetd-greeter', GREETER, 'account', 'setcred', 'session')
         self.assertEqual((run['account'], run['setcred'], run['session']),
                          ('SUCCESS', 'SUCCESS', 'SUCCESS'), run.out)
@@ -436,6 +436,7 @@ class GreetdLoginScreen(StackTest):
 SYSTEM_AUTH = Path('/etc/pam.d/system-auth')
 SYSTEM_LOGIN = Path('/etc/pam.d/system-login')
 LOCK_FILE = Path('/etc/pam.d') / LOCK
+GREETD_GREETER = Path('/etc/pam.d/greetd-greeter')
 AAD_TOOL_AUTH = 'auth       sufficient   pam_himmelblau.so ignore_unknown_user set_authtok\n'
 
 # Each mutant is a known-bad stack the suite must reject: (file, old, new, tests that must fail).
@@ -474,6 +475,13 @@ MUTANTS = {
         (LOCK_FILE, '[success=3 default=bad]     pam_himmelblau.so',
          '[success=3 ignore=ignore default=bad] pam_himmelblau.so',
          ['NonLocalUnknown.test_homed_shaped_and_unknown_names_are_refused']),
+    ],
+    # The login screen's auth stack is reached only through setcred (greetd never
+    # authenticates the greeter), which the stub logs like every other stage.
+    'greeter-setcred-reaches-himmelblau': [
+        (GREETD_GREETER, 'auth      include   greetd\n',
+         'auth      optional  pam_himmelblau.so\nauth      include   greetd\n',
+         ['GreetdLoginScreen.test_greeter_session_never_reaches_himmelblau']),
     ],
     'lock-guard-0.5.3': [
         (LOCK_FILE, '[success=1 perm_denied=ignore default=die] pam_localuser.so',
