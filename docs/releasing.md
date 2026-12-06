@@ -24,6 +24,16 @@ starts no services and configures no PAM.
 Generate package checksums after the final build. Keep `release.json`, the package
 archive, `source.tar.gz` and `SHA256SUMS` together.
 
+## When Omarchy changes its login screen
+
+The login screen copy pins the Omarchy files it was made from
+(`login/upstream.sha256`). After an Omarchy release changes one, installed copies
+fall back to Omarchy's own greeter (PIN sign-in only). Update
+`tests/fixtures/splash/` from the new Omarchy tag, rebase `assets/login-screen.patch`,
+update the hashes in `login/generate.py`, regenerate with `python3 login/generate.py`
+and release. Once Omarchy's own login screen carries the whole PAM conversation, drop
+the copy, the drop-in and the companion's greetd configuration instead.
+
 ## Releases upgrade accepts
 
 `upgrade` moves a setup from any release listed under `releases` in
@@ -43,8 +53,8 @@ Keep the older entries, so skipped releases still upgrade. List only releases wh
 state uses the current format (`SCHEMA`), from 0.7.0 on.
 
 `upgrade` rewrites only the lock PAM service. If a release changes any other file
-`setup` writes (the patched `system-auth`, the PIN-change service, the admin rule or
-the recovery-account policy), `upgrade` refuses with "Upgrade cannot change"; if it
+`setup` writes (the patched `system-auth`, the PIN-change service, the greetd drop-in
+or configuration, the admin rule or the recovery-account policy), `upgrade` refuses with "Upgrade cannot change"; if it
 adds or removes one, `upgrade` refuses the managed file set. Extend `upgrade` and its
 tests for that change, or say in the release notes that the release needs
 `rollback`, then `setup`.

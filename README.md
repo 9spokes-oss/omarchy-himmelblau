@@ -6,9 +6,10 @@ are for development and controlled testing, not a supported deployment.
 
 Experimental Microsoft Entra ID login, screen unlock and PIN recovery for Omarchy
 4.6, using [Himmelblau](https://himmelblau-idm.org/). The integration provides an
-Omarchy lock clone and an explicit system setup command that routes Omarchy's greetd
-login through Himmelblau. Keep a local recovery account and an independent console
-when changing authentication.
+Omarchy lock clone, a copy of Omarchy's login screen that carries Himmelblau's whole
+sign-in conversation, and an explicit system setup command that routes the greetd
+login through both. Keep a local recovery account and an independent console when
+changing authentication.
 
 This release supports only Omarchy 4.6 (greetd and its Quickshell login screen). A
 machine set up with 0.6.x on Omarchy 4.5 is not upgraded: run `sudo omarchy-himmelblau
@@ -54,7 +55,7 @@ OpenSSL 4.
 Omarchy 4.6 signs in through greetd. Its login screen runs as the `greeter` user under
 the `greetd-greeter` PAM service, and sessions start under `omarchy-login`. Both
 include `/etc/pam.d/greetd`, which includes `system-local-login`, `system-login` and
-`system-auth`. `setup` changes only `system-auth`; it never edits `greetd`,
+`system-auth`. Of these, `setup` changes only `system-auth`; it never edits `greetd`,
 `greetd-greeter`, `omarchy-login` or `/etc/greetd/config.toml`.
 
 On Omarchy, don't run `aad-tool configure-pam`: its layout lets a successful Entra
@@ -75,21 +76,43 @@ found, never aad-tool's layout. After a pambase upgrade, `doctor` reports the
 This companion's package installation does not run setup, join Entra, enroll Intune,
 restart services or alter a user's home.
 
-### Autologin
+### Login screen
 
-greetd autologin is unsupported: it signs a user in at boot without a password, so the
-Entra user never signs in, and an autologin session's lock screen has no failed-attempt
-lockout. Omarchy 4.6's installer turns it on (an `[initial_session]` table in
-`/etc/greetd/config.toml`, written by `omarchy-system-login`). Turn it off before
-setup:
+Omarchy 4.6's login screen answers only PAM's first prompt, so it can't show MFA, enrol
+a Hello PIN or ask for a work account (`omarchy-system-login` refuses a UPN). Until
+Omarchy's own carries the whole conversation, the package installs a copy of it with
+that change in `/usr/lib/omarchy-himmelblau/login` (only the changed files are copies;
+the rest link to Omarchy's), and `setup` points greetd at it:
 
-```sh
-sudo omarchy-system-login --no-autologin
-```
+- `/etc/systemd/system/greetd.service.d/90-omarchy-himmelblau.conf` starts greetd with
+  `--config /etc/greetd/omarchy-himmelblau.toml`;
+- that configuration runs the copy, which asks who signs in, under the same
+  `omarchy-login` PAM service, VT and `greeter` account as Omarchy's.
 
-`setup` refuses while any `[initial_session]` is configured, and `doctor` reports it if
-it returns. Omarchy rewrites that file when it resets the login screen
-(`omarchy-system-login`, factory reset), so run `doctor` after those.
+greetd then no longer reads `/etc/greetd/config.toml`, so `omarchy-system-login`, a
+reset or a factory reset can't bring back a login screen without Entra sign-in.
+**Autologin ends**, for local accounts too: Omarchy's installer turns it on (an
+`[initial_session]` in `config.toml`), and it would start a session without
+authenticating anyone, with no faillock tally for that session's lock screen. The
+companion's configuration has none. `setup` reloads systemd but doesn't restart
+greetd, since that ends the desktop: reboot to get the new login screen. `rollback`
+removes both files, and Omarchy's login screen and autologin come back at the next
+boot.
+
+`doctor` fails when greetd's effective `ExecStart` doesn't read the companion's
+configuration (another drop-in or an edited unit wins), and warns when the running
+greetd predates setup. The copy pins the Omarchy files it was made from
+(`upstream.sha256`). When an Omarchy update changes one, the copy runs Omarchy's own
+greeter instead, for the configured work account: a Hello PIN still signs in, but MFA,
+PIN enrolment and other accounts don't. `doctor` warns and names the files; update the
+companion.
+
+At the login screen, type the account (the work UPN, or a local account's name) and
+press Enter, then answer each prompt. PAM's prompt is the field's placeholder; secrets
+are masked unless PAM says otherwise, and Microsoft's messages (the number to enter in
+Authenticator, for example) show below the field. Escape at a prompt starts over. An
+expired local password can't be changed here: greetd 0.10.3 never runs PAM's password
+change, so change it from a text console.
 
 ### Name service
 
@@ -130,11 +153,30 @@ sudo omarchy-himmelblau doctor
 Use `setup --help` for the explicit administrator option. Do not clear caches or rejoin
 an existing device to work around a setup failure.
 
-After setup, [install the plugin](#install-the-omarchy-plugin), then log out and back
-in before testing the lock. Setup does not restart daemons, authenticate, join a
-tenant or reload sessions. Root `doctor` checks files and sources; it does not test
-daemon negotiation, authentication or sessions. User `status` performs the same checks
-as `plugin-status`; each command refuses the wrong privilege level.
+After setup, reboot, sign in with the work account at the new login screen, then
+[install the plugin](#install-the-omarchy-plugin) and log out and back in before
+testing the lock. Setup reloads systemd's units but does not restart daemons,
+authenticate, join a tenant or reload sessions. Root `doctor` checks files and sources;
+it does not test daemon negotiation, authentication or sessions. User `status`
+performs the same checks as `plugin-status`; each command refuses the wrong privilege
+level.
+
+### A new account's first desktop
+
+Himmelblau 4.0.8 creates a new account's home from `/etc/skel`, but stops at the first
+dangling symbolic link, and Omarchy 4.6's `omarchy-nvim` ships one
+(`.config/nvim/lua/plugins/theme.lua`). The account then gets an incomplete home:
+Hyprland's generated configuration instead of Omarchy's, and Omarchy's first-run setup
+never runs. If the first desktop isn't Omarchy's, copy the rest of `/etc/skel` from a
+local administrator's console while the account is signed out, then sign in again:
+
+```sh
+sudo cp -a -n /etc/skel/. '/home/alice@example.com/'
+sudo chown -R alice: '/home/alice@example.com'
+```
+
+Use the home and NSS name `getent passwd alice@example.com` shows. The companion
+doesn't change homes; the fix belongs in Himmelblau.
 
 ### Upgrading
 

@@ -1,6 +1,6 @@
 # Third-party notices
 
-This project includes adaptations of components of [Omarchy](https://github.com/omacom/omarchy), including its lock screen. Omarchy is distributed under the following license:
+This project includes adaptations of components of [Omarchy](https://github.com/omacom/omarchy), including its lock screen and login screen. Omarchy is distributed under the following license:
 
 Copyright (c) David Heinemeier Hansson
 

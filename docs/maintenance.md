@@ -29,9 +29,14 @@ What 4.6 changed and what carried over:
   The drop-in orders greetd after `himmelblaud` but doesn't pull it in, so only
   `systemctl enable himmelblaud himmelblaud-tasks` starts it at boot; `setup` refuses
   and `doctor` reports otherwise.
-- **Autologin.** The installer runs `omarchy-system-login <user> --autologin`, which
-  adds `[initial_session]`. `setup` refuses it until `omarchy-system-login
-  --no-autologin` removes it.
+- **Autologin and the login screen.** The installer runs `omarchy-system-login <user>
+  --autologin`, which adds `[initial_session]` to `/etc/greetd/config.toml`.
+  `omarchy-system-login` rewrites that whole file on a reset, at provisioning and on
+  `omarchy system login`, and refuses a UPN; Omarchy's greeter answers only PAM's first
+  prompt. So `setup` doesn't touch it: a drop-in starts greetd with the companion's
+  own configuration (no `[initial_session]`) and its copy of the login screen, made
+  from v4.6.0 (`6b6da2112e2a08afdd92313d41f02ba011beeaa1`) plus Omarchy's
+  `pam-conversation` branch (`login/generate.py`, `assets/login-screen.patch`).
 - **nsswitch.** Reinstalling `omarchy-settings` copies Omarchy's own
   `/etc/nsswitch.conf` over Himmelblau's entries. `setup` refuses and `doctor`
   reports it.
@@ -40,8 +45,33 @@ What 4.6 changed and what carried over:
 - **OpenSSL.** 4.6 ships OpenSSL 4.1. A Himmelblau package linked against OpenSSL 3
   loads only with Arch's `openssl-3` compatibility package, which the lab had.
 
-Lab results for setup, doctor, the lock and the login screen are recorded below as
-they are run.
+### Login screen and lock conversation (lab A, 2026-12-06)
+
+Run in a second 4.6 lab with the same login screen and lock changes deployed by hand,
+from Omarchy's `pam-conversation` branch, and the companion's `system-auth` patch:
+
+- The account typed as its UPN reached `create_session` unchanged. A first sign-in
+  completed number-matching MFA and Hello PIN enrolment through `omarchy-login`, joined
+  the device, and started the session.
+- Hello PIN sign-in worked, and Escape at the PIN prompt started over cleanly. Escape
+  while PAM is still working is ignored: Omarchy's Quickshell build delivers the late
+  replies to the next sign-in, so the screen cancels only at a prompt.
+- The lock refused a wrong PIN and unlocked with the right one.
+- The drop-in held: `omarchy-system-login omarchy --autologin` and a reboot, and
+  `--reset`, both left greetd on the companion's configuration (`initial_session:
+  None` in greetd's log).
+- With `himmelblaud` stopped, the signed-in account still resolved from Himmelblau's
+  cache.
+- An expired local password shows PAM's message, but greetd 0.10.3 never runs
+  `pam_chauthtok`, so it can't be changed at the login screen.
+- New on 4.6: Himmelblau 4.0.8's `/etc/skel` copy follows symbolic links and stops at
+  `omarchy-nvim`'s dangling `theme.lua` link, so a new account's first desktop isn't
+  Omarchy's; see the README for the manual repair.
+
+### Companion on lab B
+
+- With himmelblaud and its tasks enabled, `setup` and `doctor` ran clean after the
+  first Entra sign-in; `system-auth` became the expected output (`51e15516…`).
 
 ## Validation procedure
 
@@ -113,10 +143,11 @@ Before writing anything, `upgrade` checks that:
 - every managed file still has exactly the bytes, owner and mode the state records,
   with no repair: a missing or edited file is refused;
 - the recorded lock PAM service is exactly what that release wrote (its `lock-pam`);
-- every other generated file (recovery-account policy, PIN-change service, admin rule,
-  patched `system-auth`) is what this release would write too;
-- autologin, nsswitch, identity, configuration, upstream sources and pambase pass the
-  same checks as `doctor`. A pambase upgrade in the same update
+- every other generated file (recovery-account policy, PIN-change service, greetd
+  drop-in and configuration, admin rule, patched `system-auth`) is what this release
+  would write too;
+- the Himmelblau daemons, nsswitch, the login screen, identity, configuration, upstream
+  sources and pambase pass the same checks as `doctor`. A pambase upgrade in the same update
   is refused, because `repair` cannot run on another release's state.
 
 It then writes only the outputs that changed, sets the state's version, and checks the

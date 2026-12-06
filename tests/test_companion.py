@@ -4,8 +4,10 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import tempfile
+import tomllib
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -31,8 +33,12 @@ user = "greeter"
 command = "/usr/share/omarchy/default/splash/login-session"
 user = "omarchy"
 '''
-# The same after `omarchy-system-login --no-autologin`.
-GREETD_LOGIN_SCREEN = GREETD_AUTOLOGIN[:GREETD_AUTOLOGIN.index('\n[initial_session]')]
+# greetd's ExecStart as `systemctl show` prints it with the companion's drop-in loaded,
+# and without it (the unit's own `greetd`).
+GREETD_OURS = ('{ path=/usr/bin/greetd ; argv[]=/usr/bin/greetd --config /etc/greetd/omarchy-himmelblau.toml ; '
+               'ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }')
+GREETD_STOCK = ('{ path=/usr/bin/greetd ; argv[]=greetd ; ignore_errors=no ; start_time=[n/a] ; '
+                'stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }')
 # Omarchy 4.6.0's nsswitch.conf databases, with the himmelblau package's sources.
 NSSWITCH_OMARCHY = '''passwd: files systemd
 group: files [SUCCESS=merge] systemd
@@ -61,7 +67,9 @@ class CompanionTest(unittest.TestCase):
             'PIN_PAM': 'etc/pam.d/omarchy-himmelblau-pin-change',
             'LOCK': 'usr/share/omarchy/shell/plugins/lock/Service.qml',
             'CONFIG': 'etc/himmelblau/himmelblau.conf',
-            'GREETD_CONFIG': 'etc/greetd/config.toml', 'NSSWITCH': 'etc/nsswitch.conf',
+            'GREETD_CONFIG': 'etc/greetd/omarchy-himmelblau.toml',
+            'GREETD_DROPIN': 'etc/systemd/system/greetd.service.d/90-omarchy-himmelblau.conf',
+            'NSSWITCH': 'etc/nsswitch.conf',
             'SUDOERS': 'etc/sudoers.d/90-himmelblau-user', 'LOCAL_PASSWD': 'etc/passwd',
             'SERVER_CONFIG': 'cache/generated.conf', 'CACHE_ALIAS': 'cache/himmelblaud',
             'CACHE_TARGET': 'cache/private/himmelblaud',
@@ -69,6 +77,8 @@ class CompanionTest(unittest.TestCase):
         }.items():
             self.paths[name] = self.base / path
         self.paths['ASSETS'] = ROOT / 'assets'
+        self.paths['LOGIN'] = ROOT / 'login'
+        self.paths['SPLASH'] = ROOT / 'tests/fixtures/splash'
         self.paths['CONFIG_LAYERS'] = (self.base / 'vendor/config.conf', self.base / 'run/config.conf')
         self.mock_paths = patch.multiple(m, **self.paths)
         self.mock_paths.start(); self.addCleanup(self.mock_paths.stop)
@@ -83,8 +93,8 @@ class CompanionTest(unittest.TestCase):
         self.real_live_guard = m.require_no_live_locker
         live_guard = patch.object(m, 'require_no_live_locker')
         live_guard.start(); self.addCleanup(live_guard.stop)
-        self.output = patch('sys.stdout', new_callable=io.StringIO)
-        self.output.start(); self.addCleanup(self.output.stop)
+        stdout = patch('sys.stdout', new_callable=io.StringIO)
+        self.output = stdout.start(); self.addCleanup(stdout.stop)
         native_run = m.subprocess.run
         def native_command(argv, **kw):
             if argv == ['/usr/bin/omarchy', 'plugin', 'list', '--json']:
@@ -94,6 +104,14 @@ class CompanionTest(unittest.TestCase):
             if argv == ['/usr/bin/systemctl', 'is-enabled', *m.SERVICES]:
                 self.assertEqual(kw['env'], m.COMMAND_ENV)
                 return SimpleNamespace(stdout=self.services)
+            if argv == ['/usr/bin/systemctl', 'show', 'greetd.service', '--property=ExecStart',
+                        '--property=MainPID']:
+                return SimpleNamespace(stdout=f'ExecStart={self.greetd_exec}\nMainPID={self.greetd_pid}\n')
+            if argv == ['/usr/bin/systemctl', 'daemon-reload']:
+                self.reloads += 1
+                # What systemd sees: the drop-in, once reloaded.
+                self.greetd_exec = GREETD_OURS if m.GREETD_DROPIN.exists() else GREETD_STOCK
+                return SimpleNamespace(stdout='')
             return native_run(argv, **kw)
         commands = patch.object(m.subprocess, 'run', native_command)
         commands.start(); self.addCleanup(commands.stop)
@@ -111,6 +129,7 @@ class CompanionTest(unittest.TestCase):
             path.write_bytes((ROOT / 'tests/fixtures' / fixture).read_bytes())
         self.pambase = '20260616-1'
         self.services = 'enabled\nenabled\n'
+        self.greetd_exec, self.greetd_pid, self.reloads = GREETD_STOCK, 0, 0
         for path in (m.SYSTEM_AUTH, m.SYSTEM_LOGIN):
             path.write_bytes((PAM_STACK / 'pristine' / path.name).read_bytes()); path.chmod(0o644)
         m.CONFIG.parent.mkdir(parents=True)
@@ -118,8 +137,10 @@ class CompanionTest(unittest.TestCase):
         m.CONFIG.write_text('# operator comment\n[global]\nconnection_timeout = 17\n\n[example.com]\ncustom = untouched\n')
         m.CONFIG.chmod(0o644)
         m.LOCAL_PASSWD.write_text('recovery:x:1000:1000::/home/recovery:/bin/bash\n')
-        m.GREETD_CONFIG.parent.mkdir(parents=True)
-        m.GREETD_CONFIG.write_text(GREETD_LOGIN_SCREEN)
+        for directory in (m.GREETD_CONFIG.parent, m.GREETD_DROPIN.parent):
+            directory.mkdir(parents=True, mode=0o755)
+        # Omarchy's own config.toml, autologin on as the installer leaves it: never read.
+        (m.GREETD_CONFIG.parent / 'config.toml').write_text(GREETD_AUTOLOGIN)
         m.NSSWITCH.write_text(NSSWITCH_HIMMELBLAU)
         self.before = {path: path.read_bytes() for path in [m.STOCK_PAM, m.LOCK, m.CONFIG]}
 
@@ -164,7 +185,9 @@ class CompanionTest(unittest.TestCase):
         run = m.subprocess.run
         def command(argv, **kwargs):
             self.assertIn(argv, (['/usr/bin/pacman', '-Q', 'pambase'],
-                                 ['/usr/bin/systemctl', 'is-enabled', *m.SERVICES]))
+                                 ['/usr/bin/systemctl', 'is-enabled', *m.SERVICES],
+                                 ['/usr/bin/systemctl', 'show', 'greetd.service', '--property=ExecStart',
+                                  '--property=MainPID']))
             self.assertEqual(kwargs['env'], m.COMMAND_ENV)
             return run(argv, **kwargs)
         with patch.dict(os.environ, {'PATH':'/attacker', 'BASH_ENV':'/attacker'}), patch.object(m.subprocess, 'run', command):
@@ -858,44 +881,146 @@ class CompanionTest(unittest.TestCase):
         self.assertEqual(m.CONFIG.read_bytes(), self.before[m.CONFIG])
         self.assertFalse(m.journal_path().exists())
 
-    def test_setup_refuses_greetd_autologin(self):
-        m.GREETD_CONFIG.write_text(GREETD_AUTOLOGIN)
-        with self.assertRaisesRegex(m.Error, r'greetd autologin is configured \(.*config.toml \[initial_session\] '
-                                    r'signs in omarchy at boot.*sudo omarchy-system-login --no-autologin$'):
-            self.setup()
-        self.assert_setup_wrote_nothing()
-        m.GREETD_CONFIG.write_text(GREETD_LOGIN_SCREEN)
-        self.setup(); m.doctor()
+    def test_setup_points_greetd_at_its_own_configuration_whatever_config_toml_says(self):
+        omarchy = m.GREETD_CONFIG.parent / 'config.toml'
+        self.setup()  # Omarchy's autologin is on (setUp): no refusal.
+        self.assertEqual(omarchy.read_text(), GREETD_AUTOLOGIN)  # Never written.
+        self.assertEqual(m.GREETD_CONFIG.read_bytes(), m.GREETD_CONFIG_CONTENT)
+        self.assertEqual(m.GREETD_DROPIN.read_bytes(), m.GREETD_DROPIN_CONTENT)
+        config = tomllib.loads(m.GREETD_CONFIG_CONTENT.decode())
+        self.assertNotIn('initial_session', config)
+        self.assertEqual(config['default_session'],
+                         {'command': '/usr/lib/omarchy-himmelblau/login/greeter --ask-user', 'user': 'greeter'})
+        # Everything else as Omarchy's own: the same VT, PAM service and greeter account.
+        stock = tomllib.loads(GREETD_AUTOLOGIN)
+        self.assertEqual({key: stock[key] for key in ('terminal', 'general')},
+                         {key: config[key] for key in ('terminal', 'general')})
+        self.assertEqual(stock['default_session']['user'], 'greeter')
+        self.assertIn('[Service]\nExecStart=\nExecStart=/usr/bin/greetd --config /etc/greetd/omarchy-himmelblau.toml\n',
+                      m.GREETD_DROPIN_CONTENT.decode())
+        for path in (m.GREETD_CONFIG, m.GREETD_DROPIN):
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644)
+        self.assertEqual(self.reloads, 1)
+        self.assertIn('nobody is signed in at boot', self.output.getvalue())
+        m.doctor()
+        m.rollback()
+        self.assertFalse(m.GREETD_CONFIG.exists()); self.assertFalse(m.GREETD_DROPIN.exists())
+        self.assertEqual(self.greetd_exec, GREETD_STOCK)
+        self.assertEqual(self.reloads, 2)
+        self.assertEqual(omarchy.read_text(), GREETD_AUTOLOGIN)
 
-    def test_greetd_autologin_is_read_as_toml(self):
-        for name, text, user in (
-                ('omarchy-system-login --no-autologin', GREETD_LOGIN_SCREEN, None),
-                ('commented out', GREETD_LOGIN_SCREEN + '\n# [initial_session]\n# user = "omarchy"\n', None),
-                ('autologin', GREETD_AUTOLOGIN, 'omarchy'),
-                ('inline table', 'initial_session = { command = "x", user = "bob" }\n' + GREETD_LOGIN_SCREEN, 'bob'),
-                ('no user', GREETD_LOGIN_SCREEN + '\n[initial_session]\ncommand = "x"\n', 'an unnamed user')):
-            with self.subTest(name):
-                m.GREETD_CONFIG.write_text(text)
-                self.assertEqual(m.greetd_autologin(), user)
-        m.GREETD_CONFIG.write_text('[initial_session\n')
-        with self.assertRaisesRegex(m.Error, 'Unreadable .*config.toml'): m.greetd_autologin()
-        m.GREETD_CONFIG.unlink()
-        with self.assertRaisesRegex(m.Error, 'missing: this companion supports only the greetd login of Omarchy 4.6'):
+    def test_setup_refuses_unmanaged_or_unsafe_greetd_files(self):
+        m.GREETD_DROPIN.write_bytes(m.GREETD_DROPIN_CONTENT)
+        with self.assertRaisesRegex(m.Error, '90-omarchy-himmelblau.conf exists but is not managed'):
             self.setup()
+        m.GREETD_DROPIN.unlink()
         self.assert_setup_wrote_nothing()
         m.GREETD_CONFIG.symlink_to(self.base / 'elsewhere.toml')
-        with self.assertRaisesRegex(m.Error, 'Symlink refused'): m.greetd_autologin()
+        with self.assertRaisesRegex(m.Error, 'Symlink refused: .*omarchy-himmelblau.toml'):
+            self.setup()
+        m.GREETD_CONFIG.unlink()
+        m.GREETD_DROPIN.parent.chmod(0o775)
+        with self.assertRaisesRegex(m.Error, 'greetd.service.d must be a directory owned by root, writable only by root'):
+            self.setup()
+        m.GREETD_DROPIN.parent.chmod(0o755)
+        self.assert_setup_wrote_nothing()
+        self.setup(); m.doctor()
 
-    def test_doctor_and_repair_report_autologin_turned_on_after_setup(self):
-        # omarchy-system-login --reset, provisioning and a factory reset rewrite config.toml.
+    def test_doctor_fails_when_greetd_does_not_read_the_companion_configuration(self):
+        self.setup(); m.doctor()
+        for exec_start in (GREETD_STOCK,  # Another drop-in or an edited unit wins.
+                           GREETD_OURS.replace('omarchy-himmelblau.toml', 'other.toml'),
+                           GREETD_OURS + ' ; ' + GREETD_STOCK):  # Two ExecStart lines.
+            self.greetd_exec = exec_start
+            with self.assertRaisesRegex(m.Error, r"greetd does not read .*omarchy-himmelblau.toml, so Omarchy's "
+                                        r'own login screen and config.toml, autologin included, are in effect'):
+                m.doctor()
+        self.greetd_exec = GREETD_OURS
+        m.doctor()
+
+    def test_doctor_fails_on_edited_greetd_files_and_repair_restores_deleted_ones(self):
         self.setup()
-        m.GREETD_CONFIG.write_text(GREETD_AUTOLOGIN)
-        with self.assertRaisesRegex(m.Error, 'greetd autologin is configured'): m.doctor()
-        m.PAM.unlink()
-        with self.assertRaisesRegex(m.Error, 'Repair failed and was undone'): m.repair()
-        self.assertFalse(m.PAM.exists())
-        m.GREETD_CONFIG.write_text(GREETD_LOGIN_SCREEN)
-        m.repair(); m.doctor()
+        m.GREETD_CONFIG.write_bytes(m.GREETD_CONFIG_CONTENT + b'\n[initial_session]\ncommand = "x"\nuser = "omarchy"\n')
+        with self.assertRaisesRegex(m.Error, 'Managed file drift: .*omarchy-himmelblau.toml'): m.doctor()
+        with self.assertRaisesRegex(m.Error, 'Repair refuses unsupported managed drift: .*omarchy-himmelblau.toml'):
+            m.repair()
+        m.GREETD_CONFIG.unlink(); m.GREETD_DROPIN.unlink()
+        reloads = self.reloads
+        m.repair()
+        self.assertEqual(m.GREETD_CONFIG.read_bytes(), m.GREETD_CONFIG_CONTENT)
+        self.assertEqual(m.GREETD_DROPIN.read_bytes(), m.GREETD_DROPIN_CONTENT)
+        self.assertEqual(self.reloads, reloads + 1)
+        m.doctor()
+
+    def test_doctor_warns_about_a_running_greetd_and_a_changed_omarchy_login_screen(self):
+        self.setup()
+        cmdline = self.base / 'proc/4242/cmdline'
+        cmdline.parent.mkdir(parents=True)
+        cmdline.write_bytes(b'greetd\0')
+        native_read = m.read
+        def read(path):
+            return native_read(cmdline) if Path(path) == Path('/proc/4242/cmdline') else native_read(path)
+        with patch.object(m, 'read', side_effect=read):
+            self.greetd_pid = 4242
+            m.doctor()
+            self.assertIn('Warning: The running greetd started without the companion', self.output.getvalue())
+            cmdline.write_bytes(b'/usr/bin/greetd\0--config\0/etc/greetd/omarchy-himmelblau.toml\0')
+            self.output.seek(0); self.output.truncate(0)
+            m.doctor()
+            self.assertNotIn('Warning', self.output.getvalue())
+        splash = self.base / 'splash'
+        shutil.copytree(ROOT / 'tests/fixtures/splash', splash)
+        (splash / 'ui/Password.qml').write_text('changed\n')
+        (splash / 'greeter').unlink()
+        self.output.seek(0); self.output.truncate(0)
+        with patch.object(m, 'SPLASH', splash):
+            m.doctor()  # A warning, not a failure: the launcher falls back to Omarchy's greeter.
+        self.assertIn("Warning: Omarchy's login screen changed since the companion's copy was made "
+                      "(greeter, ui/Password.qml), so the login screen is Omarchy's own for alice@example.com: "
+                      'PIN sign-in only', self.output.getvalue())
+        self.assertIn('Managed root files and upstream sources match.', self.output.getvalue())
+
+    def test_setup_and_doctor_need_the_packaged_login_screen(self):
+        login = self.base / 'login'
+        shutil.copytree(ROOT / 'login', login)
+        (login / 'upstream.sha256').write_text('')
+        with patch.object(m, 'LOGIN', login):
+            with self.assertRaisesRegex(m.Error, 'Missing .*upstream.sha256: reinstall omarchy-himmelblau'):
+                self.setup()
+            self.assert_setup_wrote_nothing()
+            (login / 'upstream.sha256').write_text('not a hash  greeter\n')
+            with self.assertRaisesRegex(m.Error, 'Unreadable .*upstream.sha256'): self.setup()
+            shutil.copyfile(ROOT / 'login/upstream.sha256', login / 'upstream.sha256')
+            (login / 'greeter').chmod(0o644)
+            with self.assertRaisesRegex(m.Error, 'login is incomplete: reinstall omarchy-himmelblau'): self.setup()
+            (login / 'greeter').chmod(0o755)
+            self.setup()
+            (login / 'greeter').unlink()
+            with self.assertRaisesRegex(m.Error, 'login is incomplete'): m.doctor()
+
+    def test_login_screen_copy_is_generated_from_pinned_omarchy_files(self):
+        result = subprocess.run(['python3', str(ROOT / 'login/generate.py'), '--check'],
+                                capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        digests = {name: m.digest((ROOT / 'login' / name).read_bytes())
+                   for name in ('ui/greeter.qml', 'ui/Splash.qml')}
+        # Omarchy's pam-conversation branch, as lab A ran it.
+        self.assertEqual(digests, {
+            'ui/greeter.qml': 'f2d72d94787f94a90baa54d1a0f8bdfc739ab10d8849a8dd516ac6b4ebcf3473',
+            'ui/Splash.qml': '74e1e147495c9da2053380de446b0138c6c9562206e3577792d33d45dd237908'})
+        pins = dict(reversed(line.split('  ')) for line in (ROOT / 'login/upstream.sha256').read_text().splitlines())
+        self.assertEqual(sorted(pins), ['greeter', 'greeter.lua', *sorted(
+            f'ui/{name}.qml' for name in ('Eye', 'Keyboard', 'Layouts', 'Lock', 'Logo', 'Password', 'Splash',
+                                          'SplashColors', 'greeter', 'shell'))])
+        self.assertEqual(pins['greeter'], '757cc9cf9638491e10bff13a2b578fb920886bdbe6b245f1a78f35d62c5aa82d')
+        self.assertEqual(pins['ui/greeter.qml'], '7efbf6ad3e183836bee11bfff9a4af5e27350fe0e1422688039e5683ae18092d')
+        launcher = (ROOT / 'login/greeter').read_text()
+        self.assertIn('exec systemd-cat --identifier=omarchy-greeter Hyprland --config '
+                      '/usr/lib/omarchy-himmelblau/login/greeter.lua\n', launcher)
+        self.assertIn('sha256sum --quiet --check /usr/lib/omarchy-himmelblau/login/upstream.sha256', launcher)
+        self.assertIn('exec /usr/share/omarchy/default/splash/greeter "$user"', launcher)
+        self.assertIn('quickshell --path /usr/lib/omarchy-himmelblau/login/ui/greeter.qml',
+                      (ROOT / 'login/greeter.lua').read_text())
 
     def test_setup_refuses_nsswitch_without_himmelblau(self):
         m.NSSWITCH.write_text(NSSWITCH_OMARCHY)

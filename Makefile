@@ -38,4 +38,13 @@ install: build/pin-change
 	install -Dm644 docs/intune-sso.md $(DESTDIR)$(PREFIX)/share/doc/omarchy-himmelblau/intune-sso.md
 	install -Dm644 docs/releasing.md $(DESTDIR)$(PREFIX)/share/doc/omarchy-himmelblau/releasing.md
 	install -Dm755 examples/sso-test $(DESTDIR)$(PREFIX)/share/doc/omarchy-himmelblau/examples/sso-test
+	# The login screen copy (login/generate.py): its own files, and links to Omarchy's for the rest.
+	install -Dm755 login/greeter $(DESTDIR)$(PREFIX)/lib/omarchy-himmelblau/login/greeter
+	install -Dm644 login/greeter.lua login/upstream.sha256 -t $(DESTDIR)$(PREFIX)/lib/omarchy-himmelblau/login/
+	install -Dm644 login/ui/greeter.qml login/ui/Splash.qml -t $(DESTDIR)$(PREFIX)/lib/omarchy-himmelblau/login/ui/
+	for name in $$(awk '$$2 ~ /^ui\// { print $$2 }' login/upstream.sha256); do \
+	  [ -e login/$$name ] || ln -s /usr/share/omarchy/default/splash/$$name $(DESTDIR)$(PREFIX)/lib/omarchy-himmelblau/login/$$name || exit 1; \
+	done
+	# setup's greetd drop-in goes here; omarchy-settings owns the directory too.
+	install -dm755 $(DESTDIR)/etc/systemd/system/greetd.service.d
 	install -Dm644 assets/menu-extension.jsonc $(DESTDIR)$(PREFIX)/share/doc/omarchy-himmelblau/menu-extension.jsonc

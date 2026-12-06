@@ -15,7 +15,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import tomllib
 
 VERSION = '0.7.0'
 ASSETS = Path('/usr/share/omarchy-himmelblau')
@@ -48,9 +47,40 @@ AAD_TOOL_LINES = (
 PAM = Path('/etc/pam.d/omarchy-himmelblau-lock-password')
 LOCK = Path('/usr/share/omarchy/shell/plugins/lock/Service.qml')
 CONFIG = Path('/etc/himmelblau/himmelblau.conf')
-# Omarchy 4.6's login: greetd, configured by omarchy-system-login (it rewrites the whole
-# file). The companion only reads it.
-GREETD_CONFIG = Path('/etc/greetd/config.toml')
+# Omarchy 4.6's login: greetd. omarchy-system-login rewrites /etc/greetd/config.toml on a
+# reset, at provisioning and on `omarchy system login`, autologin included, and refuses
+# UPNs; Omarchy's greeter answers only PAM's first prompt. setup points greetd at the
+# companion's own configuration instead (a unit drop-in), which runs the companion's copy
+# of the login screen (login/generate.py) and signs nobody in at boot.
+GREETD_CONFIG = Path('/etc/greetd/omarchy-himmelblau.toml')
+GREETD_DROPIN = Path('/etc/systemd/system/greetd.service.d/90-omarchy-himmelblau.conf')
+GREETD_EXEC = f'/usr/bin/greetd --config {GREETD_CONFIG}'
+LOGIN = Path('/usr/lib/omarchy-himmelblau/login')
+SPLASH = Path('/usr/share/omarchy/default/splash')
+GREETD_CONFIG_CONTENT = b'''# omarchy-himmelblau's greetd configuration, managed by omarchy-himmelblau setup.
+# greetd.service.d/90-omarchy-himmelblau.conf points greetd here: config.toml, which
+# omarchy-system-login writes, is not read. No initial_session: nobody is signed in at
+# boot without authenticating.
+
+[terminal]
+vt = 1
+text_mode = false
+
+[general]
+service = "omarchy-login"
+
+[default_session]
+command = "/usr/lib/omarchy-himmelblau/login/greeter --ask-user"
+user = "greeter"
+'''
+GREETD_DROPIN_CONTENT = f'''# Managed by omarchy-himmelblau setup: greetd reads the companion's configuration,
+# not the config.toml omarchy-system-login writes, so a reset, provisioning or
+# `omarchy system login` can't bring back autologin or a login screen without Entra
+# sign-in. omarchy-himmelblau rollback removes it.
+[Service]
+ExecStart=
+ExecStart={GREETD_EXEC}
+'''.encode()
 # Omarchy's omarchy-settings copies its own nsswitch.conf over this one on every install
 # or upgrade, dropping the himmelblau sources the himmelblau package added.
 NSSWITCH = Path('/etc/nsswitch.conf')
@@ -668,10 +698,9 @@ def setup(domain, user, admin=False):
         print('Already set up; no changes')
         return
     # Before any check: every file setup may write or delete, as it is now.
-    seen = snapshot([RECOVERY_ACCOUNT, PAM, PIN_PAM, SYSTEM_AUTH, SYSTEM_LOGIN, CONFIG,
-                     SUDOERS, *map(pacnew, (SYSTEM_AUTH, SYSTEM_LOGIN))])
-    require_no_autologin()
-    for issue in nss_issues() + service_issues():
+    seen = snapshot([RECOVERY_ACCOUNT, PAM, PIN_PAM, GREETD_CONFIG, GREETD_DROPIN, SYSTEM_AUTH,
+                     SYSTEM_LOGIN, CONFIG, SUDOERS, *map(pacnew, (SYSTEM_AUTH, SYSTEM_LOGIN))])
+    for issue in nss_issues() + service_issues() + login_issues():
         raise Error(issue)
     version = installed_pambase()
     release = pambase_release(version)
@@ -694,9 +723,12 @@ def setup(domain, user, admin=False):
     if read(PAM) is not None:
         raise Error(f'{PAM} exists but is not managed')
     add(PAM, patch_source('lock-pam', original_pam))
-    if read(PIN_PAM) is not None:
-        raise Error(f'{PIN_PAM} exists but is not managed')
-    add(PIN_PAM, PIN_PAM_CONTENT)
+    # The configuration before the drop-in that points greetd at it (rollback: reversed).
+    for path in (PIN_PAM, GREETD_CONFIG, GREETD_DROPIN):
+        require_root_directory(path.parent)
+        if read(path) is not None or path.is_symlink():
+            raise Error(f'{path} exists but is not managed')
+        add(path, generated()[path])
     # system-auth rolls back to its baseline, even when setup started from aad-tool's
     # layout, so rollback can never bring that layout back.
     auth = planned(SYSTEM_AUTH, patched_system_auth(release, kind, baseline_auth), 0o644)
@@ -730,7 +762,10 @@ def setup(domain, user, admin=False):
                       metadata.st_uid, metadata.st_gid))
     # A failed setup runs from a live session, so its undo skips the locker check.
     transact('setup', state, files, expected=seen)
-    print('Root setup complete.')
+    reload_units()
+    print(f'Root setup complete. greetd now reads {GREETD_CONFIG}: the login screen asks who '
+          'signs in, and nobody is signed in at boot, local accounts included (Omarchy\'s '
+          'autologin ends). Reboot to start it; rollback restores Omarchy\'s login screen.')
 
 
 @exclusive
@@ -977,34 +1012,105 @@ def pambase_issues(state):
     return issues
 
 
-def greetd_autologin():
-    """The user greetd starts a session for at boot without authenticating them (its
-    [initial_session]), or None. Parsed as greetd parses it: TOML."""
-    data = read(GREETD_CONFIG)
-    if data is None:
-        raise Error(f'{GREETD_CONFIG} is missing: this companion supports only the greetd '
-                    'login of Omarchy 4.6')
+def generated():
+    """Files setup writes from nothing but this release; repair puts back a deleted one."""
+    return {PIN_PAM: PIN_PAM_CONTENT, GREETD_CONFIG: GREETD_CONFIG_CONTENT,
+            GREETD_DROPIN: GREETD_DROPIN_CONTENT}
+
+
+def require_root_directory(path):
+    """A directory only root can change, so a file setup writes in it can't be replaced."""
     try:
-        config = tomllib.loads(data.decode())
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
-        raise Error(f'Unreadable {GREETD_CONFIG}') from None
-    session = config.get('initial_session')
-    if session is None:
-        return None
-    user = session.get('user') if isinstance(session, dict) else None
-    return user if isinstance(user, str) and user else 'an unnamed user'
+        metadata = path.lstat()
+    except FileNotFoundError:
+        raise Error(f'Missing directory {path}') from None
+    if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.geteuid()
+            or stat.S_IMODE(metadata.st_mode) & 0o022):
+        raise Error(f'{path} must be a directory owned by root, writable only by root')
+    no_extended_acl(path)
 
 
-def require_no_autologin():
-    # Autologin starts a session without pam_authenticate: no Entra token, and the lock
-    # screen gets no faillock tally for that session. Omarchy turns it on for every
-    # encrypted install, and omarchy-system-login --reset or a factory reset can turn it
-    # back on, so doctor keeps checking.
-    user = greetd_autologin()
-    if user is not None:
-        raise Error(f'greetd autologin is configured ({GREETD_CONFIG} [initial_session] signs '
-                    f'in {user} at boot without a password); it is unsupported with Entra '
-                    'sign-in. Turn it off with: sudo omarchy-system-login --no-autologin')
+def login_issues():
+    """The companion's login screen, as the package installed it."""
+    try:
+        pinned = login_pins()
+    except Error as error:
+        return [str(error)]
+    greeter = LOGIN / 'greeter'
+    if not greeter.is_file() or not os.access(greeter, os.X_OK) or 'greeter' not in pinned:
+        return [f'{LOGIN} is incomplete: reinstall omarchy-himmelblau']
+    return []
+
+
+def login_pins():
+    """Omarchy's login screen files the companion's copy was made from: {name: sha256}."""
+    pinned = {}
+    for line in (read(LOGIN / 'upstream.sha256') or b'').decode('utf-8', 'replace').splitlines():
+        digest_, _, name = line.partition('  ')
+        if not re.fullmatch(r'[0-9a-f]{64}', digest_) or not re.fullmatch(r'[A-Za-z0-9_./-]+', name):
+            raise Error(f'Unreadable {LOGIN / "upstream.sha256"}: reinstall omarchy-himmelblau')
+        pinned[name] = digest_
+    if not pinned:
+        raise Error(f'Missing {LOGIN / "upstream.sha256"}: reinstall omarchy-himmelblau')
+    return pinned
+
+
+def greetd_unit():
+    """greetd's effective ExecStart and running PID, as systemd has loaded them."""
+    try:
+        result = run(['/usr/bin/systemctl', 'show', 'greetd.service', '--property=ExecStart',
+                      '--property=MainPID'], text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        raise Error('Could not ask systemd how greetd starts') from None
+    return dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+
+
+def greetd_issues():
+    try:
+        exec_start = greetd_unit().get('ExecStart', '')
+    except Error as error:
+        return [str(error)]
+    if exec_start.count('argv[]=') != 1 or f'argv[]={GREETD_EXEC} ;' not in exec_start:
+        return [f'greetd does not read {GREETD_CONFIG}, so Omarchy\'s own login screen and '
+                'config.toml, autologin included, are in effect: another drop-in or an edited '
+                f'unit overrides {GREETD_DROPIN}, or systemd has not reloaded it (sudo systemctl '
+                'daemon-reload)']
+    return []
+
+
+def login_warnings():
+    """Safe but degraded login states, for doctor to report without failing."""
+    warnings = []
+    try:
+        pid = greetd_unit().get('MainPID', '0')
+        if re.fullmatch(r'[1-9][0-9]{0,9}', pid):
+            command = (read(Path('/proc', pid, 'cmdline')) or b'').split(b'\0')
+            if GREETD_EXEC.split()[-1].encode() not in command:
+                warnings.append('The running greetd started without the companion\'s '
+                                'configuration; the work login screen starts at the next boot')
+    except (Error, OSError):
+        warnings.append('Could not check the running greetd')
+    try:
+        changed = [name for name, expected in login_pins().items()
+                   if digest(read(SPLASH / name) or b'') != expected]
+    except (Error, OSError):
+        changed = []  # login_issues reports it.
+    if changed:
+        account = (read(RECOVERY_ACCOUNT) or b'').split(b'\n', 1)[0].decode('utf-8', 'replace')
+        warnings.append(f'Omarchy\'s login screen changed since the companion\'s copy was made '
+                        f'({", ".join(changed)}), so the login screen is Omarchy\'s own for '
+                        f'{account or "the first account"}: PIN sign-in only, no MFA, PIN '
+                        'enrolment or other accounts. Update omarchy-himmelblau')
+    return warnings
+
+
+def reload_units():
+    """systemd reads the drop-in only after a reload (or at boot). The change is committed
+    already, so a failure is reported, not undone."""
+    try:
+        run(['/usr/bin/systemctl', 'daemon-reload'], timeout=90)
+    except (OSError, subprocess.SubprocessError):
+        print('systemctl daemon-reload failed: run it, or reboot, so greetd reads the change.')
 
 
 def nss_issues():
@@ -1056,11 +1162,9 @@ def verify_root(state):
 
 def root_issues(state, *, in_transaction=False):
     # Each check reports on its own: a lost NSS source also fails the identity checks.
-    issues = nss_issues() + service_issues()
-    try:
-        require_no_autologin()
-    except Error as error:
-        issues.append(str(error))
+    issues = nss_issues() + service_issues() + login_issues()
+    if not in_transaction:  # systemd sees a changed drop-in only after the reload, after commit.
+        issues.extend(greetd_issues())
     try:
         check_state_directory(allow_journal=in_transaction)
         check_identity(state)
@@ -1099,6 +1203,8 @@ def doctor():
     issues = root_issues(state)
     if issues:
         raise Error('\n'.join(issues))
+    for warning in login_warnings():
+        print(f'Warning: {warning}')
     print('Managed root files and upstream sources match.')
 
 
@@ -1163,8 +1269,8 @@ def repair():
             continue
         if data is not None and digest(data) == entry['after']:
             continue
-        if path == PIN_PAM and data is None and entry['after'] == digest(PIN_PAM_CONTENT):
-            repairs.append((path, PIN_PAM_CONTENT, entry['mode'], *owner()))
+        if path in generated() and data is None and entry['after'] == digest(generated()[path]):
+            repairs.append((path, generated()[path], entry['mode'], *owner()))
             continue
         if path == PAM and (data is None or digest(data) == manifest('lock-pam')['before']):
             if digest(desired_pam) == entry['after']:
@@ -1182,6 +1288,7 @@ def repair():
         if read(pacnew(SYSTEM_AUTH)) is not None:
             repairs.append((pacnew(SYSTEM_AUTH), None, 0, 0, 0))
     transact('repair', state, repairs, verify=verify_root, expected=seen)
+    reload_units()
     print('Root repair complete.')
 
 
@@ -1211,7 +1318,6 @@ def upgrade():
         raise Error(f'State was written by companion {state["version"]}; upgrade accepts '
                     f'{accepted}. Run rollback, then setup')
     seen = snapshot(root_targets(state))
-    require_no_autologin()
     principal = check_identity(state)
     check_admin_identity(state)
     configuration_scope(state['domain'], state['user'], state['apply_policy'])
@@ -1227,7 +1333,7 @@ def upgrade():
     # Outputs that may change between releases, and what this release writes for each.
     pinned = {PAM: ('lock-pam', patch_source('lock-pam', stock_pam()))}
     # Outputs that must not: the same inputs give the same bytes in both releases.
-    fixed = {RECOVERY_ACCOUNT: identity_file(principal), PIN_PAM: PIN_PAM_CONTENT,
+    fixed = {RECOVERY_ACCOUNT: identity_file(principal), **generated(),
              SYSTEM_AUTH: patched_system_auth(pambase_release(state['pambase']), auth['restore_kind'],
                                               base64.b64decode(auth['restore']))}
     if state['admin']:
@@ -1461,6 +1567,7 @@ def recover(recovery_only=False):
     require_no_live_locker(recovery_only)
     restore_journal(journal)
     unlink_durable(path)
+    reload_units()
     print('Interrupted transaction restored.')
 
 
@@ -1562,7 +1669,9 @@ def rollback(recovery_only=False):
               entry['restore_mode'], entry['restore_uid'], entry['restore_gid'])
              for entry in reversed(state['files'])]
     transact('rollback', None, files + extra, expected=seen)
-    print('Root managed files restored; Entra sign-in no longer works on this machine.')
+    reload_units()
+    print('Root managed files restored; Entra sign-in no longer works on this machine. greetd '
+          'reads Omarchy\'s config.toml again from the next boot.')
 
 
 def refuse_acl_loss(paths):
