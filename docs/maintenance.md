@@ -1,128 +1,44 @@
 # Maintenance and validation
 
-## Plugin 0.5.2 acceptance
+## 0.7.0 on Omarchy 4.6
 
-On 2026-11-07, the plugin at source commit
-`6988919168b3f13c159805fa1d200cdd6982edb3` was installed with native `plugin add`:
-the trust prompt was accepted and the enable prompt declined. Matching companion
-`0.5.2-1` and native SDDM `0.21.0-3` packages were already installed and checked.
-Explicit `activate-plugin --migrate` and the supported unlocked shell restart passed.
-Only the fixed plugin remained enabled; the prior clone and its files were retained.
+Checked on 2026-12-06 in a lab VM installed unattended from the Omarchy 4.6.0 ISO
+(LUKS, as every 4.6 install is; autologin on, as the installer leaves it), with
+Himmelblau 4.0.8-4 and companion source from the `claude/greetd-0.7.0` branch.
 
-The new shell reported PAM, companion and recovery prerequisites ready and subsequently
-held a secure lock. The user confirmed current-PIN unlock returned to the same desktop
-with the existing terminal open. Compositor and terminal process identities were
-preserved across migration, and the original automatic idle-lock setting was restored.
+What 4.6 changed and what carried over:
 
-This acceptance does not establish a new PIN/MFA recovery cycle after the security
-hardening or a fresh session through the newly installed SDDM daemon. Earlier
-milestones exercised those flows; their version-specific results remain separate.
-Releases and marketplace submission are currently draft/withdrawn while polishing.
+- **Login.** greetd `0.10.3-2.1` replaced SDDM. `/etc/greetd/config.toml` sets
+  `[general] service = "omarchy-login"`; the login screen (Hyprland and Quickshell's
+  `greeter.qml`) runs as the `greeter` user (uid 963) under `greetd-greeter`. Both
+  services include the greetd package's own `/etc/pam.d/greetd`, which includes
+  `system-local-login`, so the chain to `system-login` and `system-auth` is pambase's.
+  greetd runs `account`, `setcred` and `open_session` for the greeter without
+  `authenticate`, and autologin runs `setcred` without `authenticate`.
+- **PAM baselines.** pambase `20260616-1`, `system-auth` at Omarchy's lockout baseline
+  and pristine `system-login`, the same hashes as on 4.5, so the `system-auth` patch
+  is unchanged. Omarchy's `omarchy-lock-password` is also unchanged.
+- **The greeter account** is in `/etc/passwd`, so it passes `pam_localuser` and never
+  reaches Himmelblau. With `himmelblaud` and its sockets stopped, the login screen
+  restarted and a local sign-in worked; the container harness proves the same.
+- **Ordering.** greetd is `display-manager.service`, so Himmelblau's drop-in
+  `After=himmelblaud.service` applies, and `himmelblaud` is also ordered before
+  `nss-user-lookup.target` and `systemd-user-sessions`. Nothing pulls in
+  `network-online.target`, so neither waits for the network. `himmelblaud` takes about
+  28 s to start on these VMs, which delays the login screen.
+- **Autologin.** The installer runs `omarchy-system-login <user> --autologin`, which
+  adds `[initial_session]`. `setup` refuses it until `omarchy-system-login
+  --no-autologin` removes it.
+- **nsswitch.** Reinstalling `omarchy-settings` copies Omarchy's own
+  `/etc/nsswitch.conf` over Himmelblau's entries. `setup` refuses and `doctor`
+  reports it.
+- **The lock clone** is regenerated from v4.6.0's `shell/plugins/lock`
+  (`1b37ae97a9c2f52ed8ad156182f6b6505175d10e`).
+- **OpenSSL.** 4.6 ships OpenSSL 4.1. A Himmelblau package linked against OpenSSL 3
+  loads only with Arch's `openssl-3` compatibility package, which the lab had.
 
-## Controlled upgrade to 0.5.3
-
-Historical: this `repair`-based upgrade no longer exists. See
-[upgrading between releases](#upgrading-between-releases) for the current procedure.
-
-Version `0.5.3` with native `0.21.0-4` completed the controlled lab acceptance
-below on 2026-11-08. The `0.5.2` results above remain historical.
-
-1. Install companion `0.5.3` and native SDDM `0.21.0-4` together.
-2. Run `sudo omarchy-himmelblau repair` to upgrade the recorded `0.5.2` theme copy.
-   Until then, `doctor`, `setup` and `policy` refuse it and require explicit repair.
-3. Update the plugin while unlocked, restart with `omarchy-restart-shell`, and run
-   user `omarchy-himmelblau status` or `plugin-status` before testing the lock.
-
-The `0.5.2` plugin continues locking between package and plugin upgrades, but status
-reports that it needs updating. The removed `activate-plugin --migrate` and
-`enable-user` commands cannot be used for this upgrade. Disable competing lock clones
-with `omarchy plugin disable <id>` before activation. Older 0.1/0.2 state is rejected.
-Keep recovery access and matching rollback packages available.
-
-The normal-login helper's hard `RLIMIT_CORE=0` inheritance issue is fixed in source:
-only `--change-pin` gets that limit. Source/build tests validate the fix. Fresh
-desktop processes had unlimited core limits, but the daemon itself had soft/hard
-limits of zero; this runtime observation does not independently prove the source
-fix's effect on inheritance.
-
-## Plugin 0.5.3 acceptance
-
-On 2026-11-08, source `2ebc04dca67536df95dede8fb7673beca5fdd1d2`, companion
-`0.5.3-1` and native SDDM `0.21.0-4` completed the following controlled lab checks:
-
-- Paired package installation, explicit repair and doctor passed. The previous
-  `0.5.2` plugin still passed locker preflight while status requested an update.
-  Exact-source plugin activation and the supported shell restart preserved the
-  original desktop and two terminals, checked by process IDs and start times.
-- A secure lock reported dedicated PAM and recovery ready, with no setup warning.
-  Normal authentication cancellation and PIN-reset cancellation/backoff passed.
-  An unanswered input timed out at about 60.6 seconds and retained the secure lock.
-- The user confirmed current-PIN unlock and successful locker PIN/MFA replacement
-  while the screen stayed locked, followed by a separate new-PIN unlock. Process
-  checks confirmed the original desktop and both terminals survived.
-- A fresh SDDM daemon's running executable matched the installed native payload.
-  Normal and reset helpers exited after Escape with no responses supplied; the
-  same daemon and greeter remained, with no work session. The user confirmed a
-  current-PIN login, then successful greeter PIN/MFA replacement. After reset,
-  metadata showed the same daemon/greeter and no work session or remaining helper.
-- The user confirmed login with the latest PIN, then lock/unlock into the same
-  desktop and terminal. Final doctor, user status/plugin-status and locker
-  preflight passed; native payload hashes, identity/home mapping, PAM,
-  Himmelblau configuration, shell configuration and plugin Git configuration
-  matched their expected baselines. The original idle preferences were restored.
-
-User authentication reports and nonsecret process/lock metadata are separate
-observations. Local recovery SSH/sudo worked, but local recovery GUI login was not
-repeated on this build. A silent MFA wait longer than 60 seconds was not
-independently timed. Core-limit runtime causality remains inconclusive as described
-above. These results do not establish offline sign-in or every MFA method/policy.
-Existing `0.5.1` and `0.5.2` releases remain draft prereleases; `0.5.3`, `0.6.0`, `0.6.1` and `0.6.2` are unpublished.
-Marketplace submission remains withdrawn.
-
-## 0.6.0 fresh-install acceptance
-
-On 2026-11-18, in a new lab VM installed from the Omarchy 4.5.0 ISO (unencrypted, no
-SDDM autologin) and brought current with `omarchy update`, using companion source
-`9f8f23d` and native `0.21.0-4`:
-
-- Packages built in the guest the way an Omarchy user gets them: `himmelblau` 4.0.8-2
-  from the AUR with `yay`, then both recipes in `packaging/aur/` with `makepkg`. The native
-  `check()` proofs passed in the guest. Omarchy's stable repository still ships OpenSSL
-  3.6, so an Arch-built `himmelblau` linked against OpenSSL 4 would not load there.
-- `system-auth` was the Omarchy baseline and `system-login` pristine pambase 20260616-1.
-  Replacing `sddm` moved Omarchy's edited `/etc/pam.d/sddm` and `sddm-autologin` to
-  `.pacsave`; they were restored by hand. `setup` now does this itself (see
-  [SDDM installation](sddm.md)).
-- Before the first sign-in, `setup` passed every check up to the identity lookup and
-  wrote nothing: Himmelblau answers a forward lookup for an unknown account, but not the
-  reverse one. `aad-tool auth-test` then completed number-matching MFA and Hello PIN
-  enrolment.
-- `setup` and `doctor` passed. `system-auth` became the reviewed output with
-  `restore_kind` `omarchy`; `system-login` was unchanged.
-- The user signed in at the native greeter with the account and PIN, added the plugin
-  from a local copy of the same commit, locked, entered a wrong PIN, then unlocked with
-  the right one. The lock authenticated through `omarchy-himmelblau-lock-password`, the
-  faillock tally was empty after the success, and `doctor` stayed clean.
-
-On 2026-11-20, on the same VM, after the review fixes merged as `0e59935`:
-
-- The companion was rebuilt from `0e59935` with its AUR recipe and reinstalled. `doctor`
-  was clean, including the parent-directory and ACL checks against the real
-  `/etc/pam.d`, and `setup` reported no changes.
-- The user removed the plugin copied from a local repository and added it from GitHub
-  (`omarchy plugin add https://github.com/9spokes-oss/omarchy-himmelblau.git --enable`),
-  answering Omarchy's trust prompt. The clone was `0e59935`, and `status` passed.
-- After logging out and back in, the user locked, entered a wrong PIN, then unlocked with
-  the right one. Both attempts went through `omarchy-himmelblau-lock-password`, the
-  faillock tally was empty afterwards, and `doctor` stayed clean.
-
-One sign-in that day, the first after the greeter had run for about 34 hours, stalled for
-30 seconds between switching to the user's VT and starting the session. SDDM logged
-`Session started false` and the user saw a black screen; the compositor started just
-after. The next sign-in started at once. The cause isn't established.
-
-Not covered: disk-encrypted installs (where Omarchy enables autologin), PIN reset,
-and rollback and upgrade on this VM.
+Lab results for setup, doctor, the lock and the login screen are recorded below as
+they are run.
 
 ## Validation procedure
 
@@ -131,9 +47,9 @@ This integration changes authentication-sensitive system configuration and a use
 Validate the layers independently:
 
 1. Check package versions, service status, configuration, PAM/NSS ordering and local recovery login. Confirm administrative access requires authentication when enabled.
-2. Complete the work account's first authentication interactively. Himmelblau's `aad-tool auth-test --name alice@example.com` exercises its resolver authentication channel; it does not prove the system PAM account stack, home creation, SDDM login, or Wayland session.
+2. Complete the work account's first authentication interactively. Himmelblau's `aad-tool auth-test --name alice@example.com` exercises its resolver authentication channel; it does not prove the system PAM account stack, home creation, greetd login, or Wayland session.
 3. Confirm the Entra device object and, separately, any intended Intune enrollment and compliance state. An Entra join is not proof of Intune enrollment or compliance. Restrict tenant inspection and cleanup to the intended device.
-4. Sign in through SDDM, verify the work user's home and desktop, then test local recovery and work PIN lock/unlock. Treat lock-screen recovery and the version `0.3.0` native SDDM conversation/reset flow as separate acceptance tests; see [the SDDM guide](sddm.md).
+4. Sign in at the greetd login screen, verify the work user's home and desktop, then test local recovery and work PIN lock/unlock. Treat lock-screen PIN recovery as a separate acceptance test.
 5. Recheck after an Omarchy or Himmelblau update. A user-scoped lock clone is a snapshot of upstream code. The integration uses its own lock PAM service and leaves Omarchy's stock service untouched, but checks the stock source for compatibility. Compare upstream changes and use the integration's explicit repair workflow only after inspecting conflicts; unknown drift is refused.
 
 `apply_policy = false` disables Himmelblau 4.0.8's own Intune enrollment path; it does not establish the absence of all tenant-side effects. A software HSM or emulated TPM is not evidence of physical hardware-backed protection. Offline authentication and conditional-access behavior require separate tests.
@@ -142,7 +58,6 @@ Omarchy supports user hooks, including `post-update`, and menu entries in a user
 
 Before privileged rollback, disable the user clone and log out of **all sessions loading it**. Disabling alone does not stop `keepLoaded` code. Keep an independent local recovery console or SSH session open, and run root rollback there before any new clone session: removing the dedicated PAM service while its locker remains loaded can strand the next lock.
 
-Native SDDM replacement has its own package rollback. The companion's root rollback does not remove or downgrade the native display manager. Restore compatible SDDM/companion packages and their matching configuration together using the separate SDDM procedure; do not mix a conversation theme with an incompatible daemon.
 
 ## Upgrading between releases
 
@@ -157,7 +72,7 @@ The per-user hook (`omarchy hook install post-update
 around `/usr/lib/omarchy-himmelblau/post-update`, so the logic updates with the package.
 Nothing root-owned writes into `$HOME`. `omarchy update` runs it as the user after its
 package upgrade and shell restart, before its reboot prompt, while it keeps sudo
-authorized (Omarchy 4.5.0-3 and the lock-lifecycle branch both do this). It:
+authorized (Omarchy 4.6.0 does this). It:
 
 1. Runs `sudo -n omarchy-himmelblau upgrade`. It never prompts: without the update's
    authorization, or for a user who can't use sudo, it only says to run it.
@@ -168,9 +83,7 @@ authorized (Omarchy 4.5.0-3 and the lock-lifecycle branch both do this). It:
    the plugin into the running shell as part of that update, before any check the hook
    could run afterwards. Omarchy has no way to install a verified commit without
    reloading it, so the plugin update stays a step you take and review.
-3. Runs `omarchy-himmelblau reboot-required`. It exits 0 when a native SDDM file was
-   replaced after this boot; the hook then sets Omarchy's `reboot-required` marker.
-4. Runs `status` and reports a failure, when the plugin is already this release.
+3. Runs `status` and reports a failure, when the plugin is already this release.
 
 The hook doesn't install itself: nothing a package does as root should write into a
 user's configuration, and a plugin that changed its own update path would be surprising.
@@ -178,16 +91,15 @@ user's configuration, and a plugin that changed its own update path would be sur
 ### Notices
 
 - A pacman PostTransaction hook (`/usr/share/libalpm/hooks/omarchy-himmelblau.hook`)
-  runs `omarchy-himmelblau upgrade-notice` after either package is installed or
+  runs `omarchy-himmelblau upgrade-notice` after the companion is installed or
   upgraded. It is read-only, takes no lock and never fails the transaction. It prints
-  the step left, if any: `upgrade` (before rebooting), `rollback` then `setup`,
-  `recover`, or a reboot.
+  the step left, if any: `upgrade`, `rollback` then `setup`, or `recover`.
 - The post-update hook sends a desktop notification for anything it couldn't do.
 - `status` says "Root upgrade pending" when the lock PAM service is an older listed
   release's. The lock screen's existing setup warning then points to `status`. This
   covers only releases that change the lock service. The state is root-only, so an
-  upgrade that changes nothing the user can read (0.6.1 to 0.6.2 only restamps the
-  state) shows up only in the pacman and hook notices.
+  upgrade that changes nothing the user can read shows up only in the pacman and hook
+  notices.
 
 ### What upgrade checks
 
@@ -197,12 +109,11 @@ Before writing anything, `upgrade` checks that:
   with `doctor` and left alone; any other version is refused;
 - every managed file still has exactly the bytes, owner and mode the state records,
   with no repair: a missing or edited file is refused;
-- the recorded theme copy `Main.qml` and lock PAM service are exactly what that release
-  wrote (its `sddm-conversation` and `lock-pam`);
-- every other generated file (recovery-account policy, PIN-change service, SDDM
-  override, admin rule, patched `system-auth`) is what this release would write too;
-- identity, configuration, native payload, upstream sources, the theme copy's tree
-  and pambase pass the same checks as `doctor`. A pambase upgrade in the same update
+- the recorded lock PAM service is exactly what that release wrote (its `lock-pam`);
+- every other generated file (recovery-account policy, PIN-change service, admin rule,
+  patched `system-auth`) is what this release would write too;
+- autologin, nsswitch, identity, configuration, upstream sources and pambase pass the
+  same checks as `doctor`. A pambase upgrade in the same update
   is refused, because `repair` cannot run on another release's state.
 
 It then writes only the outputs that changed, sets the state's version, and checks the
@@ -210,21 +121,17 @@ result with `doctor`'s checks in one journalled transaction: a failure undoes it
 an interrupted one needs `recover`. Each file's rollback target is unchanged, so a
 later `rollback` still restores what `setup` found.
 
-### What still needs a logout or a reboot
+### What still needs a logout
 
 - **Replacing the lock PAM service.** A running locker uses it on its next
   authentication, and root can't tell which plugin code a running shell has loaded
   (files on disk aren't the loaded QML). So `upgrade` then refuses while a graphical
-  session, locker or compositor other than the login screen's runs, or when it can't
-  tell, and says to log out. No release so far has changed that service.
-- **A new `sddm-himmelblau`.** The running display manager starts the greeter from the
-  new files after a logout, and its own code changes only when it restarts, which ends
-  every session. Reboot rather than just log out, and run `upgrade` first: a new daemon
-  with an old theme copy may not offer sign-in.
+  session, locker or compositor runs, or when it can't tell, and says to log out. The
+  greetd login screen (a greeter-class session whose Hyprland and Quickshell belong to
+  the `greeter` user) may stay up.
 - **The plugin** needs a shell restart (no logout), after you update and review it
   yourself; the hook only tells you when.
 - **Anything `upgrade` refuses**: `rollback` with the new companion, then `setup`.
-- **The theme copy** needs neither: the greeter reads it when it next starts.
 
 ## System PAM and pambase upgrades
 
@@ -258,14 +165,12 @@ patched stack on Arch's libpam.
 - **ACLs and the journal.** The journal records bytes, owner and mode, never an ACL.
   Before writing the journal, every root change (and `recover`, before its first
   write) refuses:
-  - a file or directory it would replace, chmod or remove that carries an ACL
+  - a file it would replace, chmod or remove that carries an ACL
     (`state.json` included);
-  - a file or directory that it, or its undo, would create where a default ACL would
+  - a file that it, or its undo, would create where a default ACL would
     be inherited.
 
   As a backstop, `atomic()` checks each temporary file before renaming it into place.
-  `make_directory()` checks a new directory just after creating it, so for that moment a
-  directory with an inherited ACL exists before the change is undone.
 - **Changes during a command.** `setup`, `policy`, `repair`, `upgrade` and `rollback` snapshot every
   file they may write or delete (bytes, owner and mode, or absence) before their checks.
   The transaction refuses to start if any of them changed since, including a file that
@@ -299,7 +204,7 @@ patched stack on Arch's libpam.
 
 Record the graphical session ID, compositor PID/start time, and an existing application's PID/start time before upgrading. Keep a local recovery console or SSH session available. Use Omarchy's Stay Awake mode during activation, record its original setting, and restore it after testing.
 
-Run the package checks and headless QML syntax checks before activation. Upgrade the clone only while unlocked, then run the supported `omarchy-restart-shell`. Do not restart SDDM, log out, reboot, or kill the compositor. Confirm the new shell is ready and the recorded session and applications survived before locking.
+Run the package checks and headless QML syntax checks before activation. Upgrade the clone only while unlocked, then run the supported `omarchy-restart-shell`. Do not restart greetd, log out, reboot, or kill the compositor. Confirm the new shell is ready and the recorded session and applications survived before locking.
 
 Exercise these cases separately:
 
@@ -326,14 +231,7 @@ Both PIN recovery services bind to `/etc/omarchy-himmelblau/recovery-account` an
 missing, malformed, unsafe or mismatched identity policy before requesting a PIN.
 Only the configured principal is eligible. An account denial, `PAM_IGNORE`, expired
 account requiring an automatic token change, or changed PAM user does not authorize
-recovery. SDDM's recovery check intentionally avoids normal PAM expired-token side effects.
-
-The companion checks native executables against a payload manifest built into the
-separate companion package from the reviewed native artifact. Package name/version
-alone is insufficient. This detects a native package rebuilt or modified after the
-companion's accepted build. Trust the release source/checksums and package installation
-channel; the manifest is not a package signature and does not defend against root
-replacing both trusted packages. See [release builds](releasing.md).
+recovery.
 
 Every root change (`setup`, `policy`, `repair`, `upgrade`, `rollback`) first writes one journal,
 `/var/lib/omarchy-himmelblau/transaction.json` (root, `0600`), with each target's
