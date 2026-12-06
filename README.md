@@ -167,16 +167,17 @@ Himmelblau 4.0.8 creates a new account's home from `/etc/skel`, but stops at the
 dangling symbolic link, and Omarchy 4.6's `omarchy-nvim` ships one
 (`.config/nvim/lua/plugins/theme.lua`). The account then gets an incomplete home:
 Hyprland's generated configuration instead of Omarchy's, and Omarchy's first-run setup
-never runs. If the first desktop isn't Omarchy's, copy the rest of `/etc/skel` from a
-local administrator's console while the account is signed out, then sign in again:
+never runs. If the first desktop isn't Omarchy's, copy the rest of `/etc/skel` as the
+account from a local administrator's console while the account is signed out, then
+sign in again:
 
 ```sh
-sudo cp -a -n /etc/skel/. '/home/alice@example.com/'
-sudo chown -R alice: '/home/alice@example.com'
+sudo -u alice@example.com cp -a -n /etc/skel/. "$(getent passwd alice@example.com | cut -d: -f6)/"
 ```
 
-Use the home and NSS name `getent passwd alice@example.com` shows. The companion
-doesn't change homes; the fix belongs in Himmelblau.
+Copying as the account keeps every file its own; the home is a symbolic link to
+`/home/<object id>`, which a root `chown -R` wouldn't follow. The companion doesn't
+change homes; the fix belongs in Himmelblau.
 
 ### Upgrading
 
