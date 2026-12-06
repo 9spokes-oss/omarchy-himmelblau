@@ -75,6 +75,20 @@ from Omarchy's `pam-conversation` branch, and the companion's `system-auth` patc
 
 - With himmelblaud and its tasks enabled, `setup` and `doctor` ran clean after the
   first Entra sign-in; `system-auth` became the expected output (`51e15516…`).
+- With Omarchy's autologin turned back on, `setup` succeeded and `doctor` warned only
+  that the running greetd predated it. After a reboot greetd ran with the companion's
+  configuration (`initial_session: None` although `config.toml` still asked for
+  autologin), the companion's login screen asked for a user name, and a local account
+  signed in through it (PAM's own `Password:` prompt as the placeholder); `doctor` was
+  clean. No hash-gate fallback was logged. `rollback` removed the drop-in and
+  configuration and restored greetd's stock `ExecStart`; `setup` again was clean.
+- The rebuilt lock clone, added from a local copy of the release commit, locked; it
+  refused a wrong local password, unlocked with the right one (faillock tally empty),
+  and Reset work PIN as a non-configured account failed safely and stayed locked.
+
+Not run with the companion's own login screen and lock: an Entra PIN sign-in, a first
+Entra sign-in, and a PIN reset as the work account (lab A ran the same Omarchy changes
+by hand).
 
 ## Validation procedure
 
