@@ -495,6 +495,9 @@ Item {
         heldMessage.restart()
         return
       }
+      // An error shows at once, and expires the typed password just the same.
+      heldMessage.stop()
+      pendingPassword = ""
       conversationMessage = passwordPam.message
       conversationError = passwordPam.messageIsError
       runWake()

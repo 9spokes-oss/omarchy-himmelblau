@@ -36,14 +36,16 @@ What 4.6 changed and what carried over:
   prompt. So `setup` doesn't touch it: a drop-in starts greetd with the companion's
   own configuration (no `[initial_session]`) and its copy of the login screen, made
   from v4.6.0 (`6b6da2112e2a08afdd92313d41f02ba011beeaa1`) plus Omarchy's
-  `pam-conversation` branch (`login/generate.py`, `assets/login-screen.patch`).
+  `pam-conversation` branch (`login/generate.py`, `assets/login-screen.patch`). The
+  patch adds one change to the branch: an error PAM shows also expires the password
+  typed beforehand, as a held message does.
 - **nsswitch.** Reinstalling `omarchy-settings` copies Omarchy's own
   `/etc/nsswitch.conf` over Himmelblau's entries. `setup` refuses and `doctor`
   reports it.
 - **The lock clone** is regenerated from v4.6.0's `shell/plugins/lock`
   (`1b37ae97a9c2f52ed8ad156182f6b6505175d10e`, the same tree as the tag): Omarchy's
   `pam-conversation` change first (its commit `86340095b`), then the clone's own
-  features. The companion checks only that Omarchy's installed lock files are
+  features, among them the same error expiry as the login screen's. The companion checks only that Omarchy's installed lock files are
   v4.6.0's.
 - **OpenSSL.** 4.6 ships OpenSSL 4.1. A Himmelblau package linked against OpenSSL 3
   loads only with Arch's `openssl-3` compatibility package, which the lab had.
@@ -88,7 +90,8 @@ from Omarchy's `pam-conversation` branch, and the companion's `system-auth` patc
 
 Not run with the companion's own login screen and lock: an Entra PIN sign-in, a first
 Entra sign-in, and a PIN reset as the work account (lab A ran the same Omarchy changes
-by hand).
+by hand). The error expiry came after both labs; `tests/greeter-conversation.mjs` and
+`tests/pam-conversation.mjs` cover it.
 
 ## Validation procedure
 

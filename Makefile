@@ -14,6 +14,7 @@ build/pin-change: src/pin-change.c src/recovery-account.h
 test:
 	python3 -m unittest discover -s tests -v
 	node tests/pam-conversation.mjs
+	node tests/greeter-conversation.mjs
 
 # PAM stack harness (podman): the proposed system-auth and lock service on Arch's libpam.
 pam-stack-test:

@@ -220,6 +220,20 @@ pam.complete(1);
 assert.equal(s.conversationMessage, 'Your account is locked.');
 assert.equal(s.failedAttempts, 1);
 assert.equal(s.unlocks, 0);
+// An error that shows expires the typed password, as a held message does: the next
+// secret prompt (a new PIN, say) is asked in the field. A held message is dropped.
+s = harness();
+pam = s.passwordPam;
+s.submitPassword('dummy-pin');
+pam.say('Use the Linux Hello PIN for this device.');
+pam.say('The PIN is no longer valid.', true);
+assert.equal(s.heldMessage.running, false);
+assert.equal(s.pendingPassword, '');
+assert.equal(s.conversationMessage, 'The PIN is no longer valid.');
+pam.ask('New PIN: ');
+assert.deepEqual(pam.replies, []);
+assert.equal(s.awaitingResponse, true);
+assert.equal(s.promptMessage, 'New PIN:');
 s = harness();
 pam = s.passwordPam;
 s.submitPassword('dummy-password');

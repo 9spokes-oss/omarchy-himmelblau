@@ -23,7 +23,7 @@ RECOVERY_ACCOUNT = '/etc/omarchy-himmelblau/recovery-account'
 COPIED = ('greeter', 'greeter.lua', 'ui/greeter.qml', 'ui/Splash.qml')
 PATCHED = {  # What the patch must produce, before the companion's own path changes.
     'greeter': '0b43c0b43ab021070cefa62574e3cff43a0fd182adcc0f7951ecc50cac7df676',
-    'ui/greeter.qml': 'f2d72d94787f94a90baa54d1a0f8bdfc739ab10d8849a8dd516ac6b4ebcf3473',
+    'ui/greeter.qml': 'eeb5f81852533d7036f1fc0f028dc08109cf2e58fdfcfdd1c498dbb559d092a1',
     'ui/Splash.qml': '74e1e147495c9da2053380de446b0138c6c9562206e3577792d33d45dd237908',
 }
 GATE = f'''# omarchy-himmelblau's login screen until Omarchy's carries PAM's whole conversation:

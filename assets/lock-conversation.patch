@@ -135,7 +135,17 @@
      if (authenticatingPassword) {
        answerPrompt(password)
        return
-@@ -447,10 +504,14 @@
+@@ -438,6 +495,9 @@
+         heldMessage.restart()
+         return
+       }
++      // An error shows at once, and expires the typed password just the same.
++      heldMessage.stop()
++      pendingPassword = ""
+       conversationMessage = passwordPam.message
+       conversationError = passwordPam.messageIsError
+       runWake()
+@@ -447,10 +507,14 @@
    function answerPrompt(response) {
      if (!awaitingResponse || !passwordPam.active || !passwordPam.responseRequired) return
      runWake()
@@ -151,7 +161,7 @@
    }
  
    Timer {
-@@ -476,6 +537,7 @@
+@@ -476,6 +540,7 @@
  
    // Escape while PAM waits: drop the attempt without counting it as a failure.
    function cancelPasswordAttempt() {
@@ -159,7 +169,7 @@
      if (!authenticatingPassword) return
      authenticatingPassword = false
      pendingPassword = ""
-@@ -506,6 +568,121 @@
+@@ -506,6 +571,121 @@
      runWake()
    }
  
@@ -281,7 +291,7 @@
    function startFingerprint() {
      if (!lockRequested || !sessionLock.secure || !fingerprintConfigured || fingerprintPaused) return
      if (fingerprintPam.active || fingerprintAuthenticating) return
-@@ -650,6 +827,8 @@
+@@ -650,6 +830,8 @@
          onPasswordTextEdited: function(password) { root.enteredPassword = password }
          onSubmitPassword: function(password) { root.submitPassword(password) }
          onCancelRequested: root.cancelPasswordAttempt()
@@ -290,7 +300,7 @@
          onClearFailureRequested: root.failureMessage = ""
          onWakeRequested: root.runWake()
        }
-@@ -698,7 +877,7 @@
+@@ -698,7 +880,7 @@
  
    PamContext {
      id: passwordPam
@@ -299,7 +309,7 @@
      user: root.userName
  
      onPamMessage: root.handlePasswordMessage()
-@@ -897,7 +1076,7 @@
+@@ -897,7 +1079,7 @@
    Process {
      id: posterProc
      property string sourcePath: ""
@@ -308,7 +318,7 @@
      stdout: StdioCollector { id: posterOutput; waitForEnd: true }
      onExited: function(exitCode) {
        if (sourcePath !== root.backgroundPath) {
-@@ -1041,14 +1220,55 @@
+@@ -1041,14 +1223,55 @@
      }
    }
  
@@ -365,7 +375,7 @@
      watchChanges: true
      printErrors: false
      onLoaded: root.passwordPamConfigured = true
-@@ -1056,10 +1276,50 @@
+@@ -1056,10 +1279,50 @@
      onFileChanged: reload()
    }
  
@@ -418,7 +428,7 @@
  
      strandedLock = false
      strandedLockResolved = false
-@@ -1078,7 +1338,10 @@
+@@ -1078,7 +1341,10 @@
      target: "lock"
  
      function lock(): string {
@@ -430,7 +440,7 @@
        // omarchy-system-sleep-lock asks for the lock before every suspend.
        if (root.currentlyLocked()) root.noteSleepRequested()
        if (!root.currentlyLocked() && !root.beginLock()) return "failed"
-@@ -1104,9 +1367,14 @@
+@@ -1104,9 +1370,14 @@
          secure: sessionLock.secure,
          realScreens: root.realScreenCount(),
          passwordPam: root.passwordPamConfigured,

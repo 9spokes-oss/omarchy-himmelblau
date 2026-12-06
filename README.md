@@ -273,8 +273,8 @@ not cancelled by this prompt timer.
 
 The conversation handling is Omarchy's own proposed change (its `pam-conversation`
 branch, `assets/lock-omarchy-conversation.patch`); the clone adds the reset, its backoff,
-the prompt timeout, the setup check and the companion's PAM service on top
-(`assets/lock-conversation.patch`, `assets/lock-view.patch`).
+the prompt timeout, the setup check, the companion's PAM service and an error's expiry of
+the typed password on top (`assets/lock-conversation.patch`, `assets/lock-view.patch`).
 
 The locker helper is unprivileged, accepts no alternate user/service argument, and
 binds its current UID to the root-managed configured UPN. It requires successful PAM

@@ -150,6 +150,9 @@ ShellRoot {
           held.restart()
           return
         }
+        // An error shows at once, and expires what was typed just the same.
+        held.stop()
+        root.pending = ""
         root.message = message
         root.messageIsError = error
         return

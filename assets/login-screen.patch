@@ -114,7 +114,7 @@ index 567f63b8d..a8014925c 100644
  
    // Keys arrive through an invisible TextInput rather than a plain Item
 diff --git a/ui/greeter.qml b/ui/greeter.qml
-index d01c9ab73..e81f9a8ea 100644
+index d01c9ab73..098a824be 100644
 --- a/ui/greeter.qml
 +++ b/ui/greeter.qml
 @@ -6,12 +6,20 @@ import Quickshell.Services.Greetd
@@ -196,7 +196,7 @@ index d01c9ab73..e81f9a8ea 100644
      phase = "progress"
      fakeProgress.restart()
      Greetd.createSession(user)
-@@ -67,28 +105,72 @@ ShellRoot {
+@@ -67,28 +105,75 @@ ShellRoot {
      command: ["hyprctl", "eval", "hl.config({ cursor = { invisible = false } })"]
    }
  
@@ -253,6 +253,9 @@ index d01c9ab73..e81f9a8ea 100644
 +          held.restart()
 +          return
 +        }
++        // An error shows at once, and expires what was typed just the same.
++        held.stop()
++        root.pending = ""
 +        root.message = message
 +        root.messageIsError = error
 +        return
@@ -278,7 +281,7 @@ index d01c9ab73..e81f9a8ea 100644
      }
  
      function onReadyToLaunch() {
-@@ -110,6 +192,17 @@ ShellRoot {
+@@ -110,6 +195,17 @@ ShellRoot {
      path: "/var/lib/omarchy/login/colors"
    }
  

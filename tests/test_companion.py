@@ -1004,9 +1004,10 @@ class CompanionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         digests = {name: m.digest((ROOT / 'login' / name).read_bytes())
                    for name in ('ui/greeter.qml', 'ui/Splash.qml')}
-        # Omarchy's pam-conversation branch, as lab A ran it.
+        # Omarchy's pam-conversation branch as lab A ran it, and in greeter.qml an error PAM
+        # shows expires the password typed beforehand (tests/greeter-conversation.mjs).
         self.assertEqual(digests, {
-            'ui/greeter.qml': 'f2d72d94787f94a90baa54d1a0f8bdfc739ab10d8849a8dd516ac6b4ebcf3473',
+            'ui/greeter.qml': 'eeb5f81852533d7036f1fc0f028dc08109cf2e58fdfcfdd1c498dbb559d092a1',
             'ui/Splash.qml': '74e1e147495c9da2053380de446b0138c6c9562206e3577792d33d45dd237908'})
         pins = dict(reversed(line.split('  ')) for line in (ROOT / 'login/upstream.sha256').read_text().splitlines())
         self.assertEqual(sorted(pins), ['greeter', 'greeter.lua', *sorted(
