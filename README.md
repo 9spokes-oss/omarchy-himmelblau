@@ -177,7 +177,8 @@ sudo -u alice@example.com cp -a -n /etc/skel/. "$(getent passwd alice@example.co
 
 Copying as the account keeps every file its own; the home is a symbolic link to
 `/home/<object id>`, which a root `chown -R` wouldn't follow. The companion doesn't
-change homes; the fix belongs in Himmelblau.
+change homes; the fix belongs in Himmelblau
+([himmelblau-idm/himmelblau#2097](https://github.com/himmelblau-idm/himmelblau/issues/2097)).
 
 ### Upgrading
 
