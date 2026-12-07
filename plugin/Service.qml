@@ -14,6 +14,7 @@ Item {
   property string lockWarning: ""
 
   property var shell: null
+  property var publishSessionLocked: null
   property string omarchyPath: ""
 
   readonly property string home: Quickshell.env("HOME")
@@ -54,13 +55,15 @@ Item {
   property int knownScreenCount: 0
   property bool previewVisible: false
   property string enteredPassword: ""
-  property var passwordPam: null
-  property int passwordAttempt: 0
-  property bool awaitingPasswordResponse: false
-  property bool passwordResponseVisible: false
-  property string passwordPrompt: ""
-  property var passwordNotices: []
-  property bool passwordMessageIsError: false
+  property string pendingPassword: ""
+  // PAM can ask more than the password (a code, a PIN, a new password) and say
+  // things without asking (touch your key, why it refused). What it asks after
+  // the password is asked in the field in turn; what it says shows under it.
+  property bool awaitingResponse: false
+  property string promptMessage: ""
+  property bool responseVisible: false
+  property string conversationMessage: ""
+  property bool conversationError: false
   property var pinRecovery: null
   property bool recoveringPIN: false
   property int recoveryAttempt: 0
@@ -83,6 +86,13 @@ Item {
   property bool strandedLockResolved: false
 
   readonly property bool locked: lockRequested || sessionLock.locked || sessionLock.secure
+  readonly property bool sessionLocked: locked || strandedLock
+  function syncSessionLocked() {
+    if (typeof publishSessionLocked === "function") publishSessionLocked(currentlyLocked() || strandedLock)
+  }
+  onSessionLockedChanged: syncSessionLocked()
+  onLockRequestedChanged: syncSessionLocked()
+  onPublishSessionLockedChanged: syncSessionLocked()
 
   // Decisions read the lock state afresh. A property binding that missed a change
   // notification once reported locked after an unlock, and a lock request before
@@ -211,10 +221,10 @@ Item {
   }
 
   function resetAuthenticationState() {
+    if (pinRecovery) stopPinRecovery("cancelled")
     enteredPassword = ""
-    cancelPasswordAttempt()
-    passwordNotices = []
-    passwordMessageIsError = false
+    pendingPassword = ""
+    clearConversation()
     failureMessage = ""
     failedAttempts = 0
     authenticatingPassword = false
@@ -232,6 +242,7 @@ Item {
     fingerprintRetryTimer.stop()
     fingerprintReachTimer.stop()
     fingerprintResumeTimer.stop()
+    if (passwordPam.active) passwordPam.abort()
     if (fingerprintPam.active) fingerprintPam.abort()
   }
 
@@ -294,20 +305,34 @@ Item {
     resetAuthenticationState()
     idleBlankTimer.stop()
     sessionLock.locked = false
+    syncSessionLocked()
     logEvent("unlocked")
     runWake()
   }
 
   function armBlankTimer(delayMs) {
-    idleBlankTimer.interval = delayMs || idleBlankTimer.idleMs
-    idleBlankTimer.armedAt = Date.now()
+    var now = Date.now()
+    var targetMs = delayMs || idleBlankTimer.idleMs
+    if (idleBlankTimer.running && idleBlankTimer.armedAt > 0) {
+      var elapsedMs = now - idleBlankTimer.armedAt
+      if (elapsedMs > idleBlankTimer.interval + 2000) targetMs = Math.max(targetMs, idleBlankTimer.resumeMs)
+      else if (elapsedMs >= 0 && idleBlankTimer.interval - elapsedMs > targetMs) return
+    }
+    idleBlankTimer.interval = targetMs
+    idleBlankTimer.armedAt = now
     idleBlankTimer.restart()
   }
 
-  function runWake() {
+  function runWake(delayMs) {
+    if (lockRequested && fingerprintPaused && fingerprintResumeTimer.running
+        && FingerprintModel.spannedSleep(Date.now() - fingerprintResumeTimer.lastTickMs, fingerprintResumeTimer.interval)) {
+      fingerprintResumeTimer.stop()
+      fingerprintSleptWhilePaused = true
+      delayMs = Math.max(delayMs || 0, idleBlankTimer.resumeMs)
+    }
     if (!wakeProcess.running) wakeProcess.running = true
-    if (lockRequested) armBlankTimer()
-    if (authenticatingPassword && awaitingPasswordResponse) conversationIdleTimer.restart()
+    if (lockRequested) armBlankTimer(delayMs)
+    if (authenticatingPassword && awaitingResponse) conversationIdleTimer.restart()
     resumeFingerprint()
     nudgeFingerprint()
   }
@@ -337,9 +362,9 @@ Item {
     if (lockRequested && fingerprintConfigured && !fingerprintAuthenticating) fingerprintRetryTimer.restart()
   }
 
-  // A resume can light the panel with no input to wake the lock, so after a
-  // lock request the reader comes back once a sleep is seen; the blank
-  // countdown then pauses it again if nothing else happens. The idle service
+  // A resume brings no input to wake the lock, so after a lock request the
+  // panel and the reader come back once a sleep is seen; the blank countdown
+  // then takes both away again if nothing else happens. The idle service
   // repeats the same request without sleeping, so the sleep has to be seen.
   function noteSleepRequested() {
     if (!lockRequested || !fingerprintPaused) return
@@ -404,117 +429,152 @@ Item {
     if (!blankProcess.running) blankProcess.running = true
   }
 
-  function currentPasswordAttempt(context, attempt) {
-    return authenticatingPassword && context === passwordPam && attempt === passwordAttempt
-  }
-
-  function clearPasswordPrompt() {
-    enteredPassword = ""
-    awaitingPasswordResponse = false
-    passwordResponseVisible = false
-    passwordPrompt = ""
-  }
-
   function submitPassword(value) {
+    var password = String(value || "")
     if (!lockRequested) return
-    var response = String(value || "")
-    // Enter on an empty hidden prompt is a stray key, and PAM would count it as a failure.
-    var strayEnter = response.length === 0 && !passwordResponseVisible
     if (pinRecovery) {
-      if (!recoveringPIN || !awaitingPasswordResponse || !pinRecovery.running || strayEnter) return
-      clearPasswordPrompt()
+      // Enter on an empty hidden prompt is a stray key, not a PIN.
+      if (!recoveringPIN || !awaitingResponse || !pinRecovery.running
+          || (password.length === 0 && !responseVisible)) return
+      clearPrompt()
       try {
-        var encoded = encodeURIComponent(response)
+        var encoded = encodeURIComponent(password)
         if (encoded.length > 12288) { stopPinRecovery("failed"); return }
         pinRecovery.write("response " + encoded + "\n")
       } catch (error) { stopPinRecovery("failed") }
       return
     }
     if (authenticatingPassword) {
-      var context = passwordPam
-      if (!context || !context.active || !awaitingPasswordResponse || !context.responseRequired || strayEnter) return
-      clearPasswordPrompt()
-      context.respond(response)
+      answerPrompt(password)
       return
     }
-    // The idle field is read-only: begin first, then type into the actual PAM prompt.
-    if (passwordPam || response.length > 0) return
+    if (password.length === 0) return
+
     runWake()
-    clearPasswordPrompt()
-    passwordNotices = []
-    passwordMessageIsError = false
+    pendingPassword = password
     failureMessage = ""
+    clearConversation()
     authenticatingPassword = true
-    passwordAttempt += 1
-    var context = passwordPamFactory.createObject(root, { attemptId: passwordAttempt, config: passwordPamService() })
-    passwordPam = context
-    if (!context || !context.start()) handlePasswordFailure(context, passwordAttempt)
+
+    if (!passwordPam.start()) {
+      handlePasswordFailure()
+    }
   }
 
-  function handlePasswordMessage(context, attempt) {
-    if (!currentPasswordAttempt(context, attempt) || !context.active) return
-    clearPasswordPrompt()
-    passwordMessageIsError = context.messageIsError
-    var message = String(context.message || "")
-    if (context.responseRequired) {
-      passwordPrompt = message
-      passwordResponseVisible = context.responseVisible
-      awaitingPasswordResponse = true
-    } else {
-      addPasswordNotice(message)
+  // Each of PAM's messages, once (pamMessage). The password typed before the
+  // attempt started answers its first secret prompt. Anything it asks after
+  // that waits for an answer in the field.
+  function respondToPasswordPrompt() {
+    if (pendingPassword.length > 0 && !passwordPam.responseVisible) {
+      var password = pendingPassword
+      pendingPassword = ""
+      heldMessage.stop()
+      passwordPam.respond(password)
+      return
     }
+    if (heldMessage.running) heldMessage.triggered()
+    heldMessage.stop()
+    pendingPassword = ""
+    promptMessage = passwordPam.message.trim()
+    responseVisible = passwordPam.responseVisible
+    awaitingResponse = true
     runWake()
   }
 
-  function addPasswordNotice(text) {
-    var notices = passwordNotices.slice()
-    if (text.length === 0 || (notices.length > 0 && notices[notices.length - 1] === text)) return
-    if (notices.length < 8) notices.push(text)
-    else notices[7] = text
-    passwordNotices = notices
-  }
-
-  function settlePasswordAttempt(context, attempt, success, cancelled) {
-    if (!currentPasswordAttempt(context, attempt)) return
-    authenticatingPassword = false
-    passwordPam = null
-    clearPasswordPrompt()
-    passwordNotices = []
-    passwordMessageIsError = false
-    // Clear identity before abort/destroy: reentrant or late signals cannot unlock.
-    if (context) {
-      if (context.active) context.abort()
-      context.destroy()
-    }
-    if (!lockRequested) return
-    if (success) {
-      finishUnlock()
-    } else if (!cancelled) {
-      failedAttempts += 1
-      failureMessage = I18n.t("lock.authenticationFailed").arg(I18n.formatNumber(failedAttempts))
-      runWake()
-    } else {
-      failureMessage = ""
+  function handlePasswordMessage() {
+    if (!authenticatingPassword || !passwordPam.active) return
+    if (passwordPam.responseRequired) {
+      respondToPasswordPrompt()
+    } else if (passwordPam.message.length > 0) {
+      // While the typed password waits for PAM's prompt, what PAM says just
+      // before asking ("use your PIN") is about that answer: it shows only
+      // if no prompt follows at once, and then PAM has gone on to something
+      // else, so the typed password answers nothing after it.
+      if (pendingPassword.length > 0 && !passwordPam.messageIsError) {
+        heldMessage.message = passwordPam.message
+        heldMessage.restart()
+        return
+      }
+      // An error shows at once, and expires the typed password just the same.
+      heldMessage.stop()
+      pendingPassword = ""
+      conversationMessage = passwordPam.message
+      conversationError = passwordPam.messageIsError
       runWake()
     }
   }
 
-  function handlePasswordFailure(context, attempt) {
-    settlePasswordAttempt(context, attempt, false, false)
+  function answerPrompt(response) {
+    if (!awaitingResponse || !passwordPam.active || !passwordPam.responseRequired) return
+    runWake()
+    clearPrompt()
+    passwordPam.respond(response)
   }
 
+  function clearPrompt() {
+    awaitingResponse = false
+    promptMessage = ""
+    responseVisible = false
+  }
+
+  Timer {
+    id: heldMessage
+    property string message: ""
+    interval: 250
+    onTriggered: {
+      root.pendingPassword = ""
+      root.conversationMessage = message
+      root.conversationError = false
+      root.runWake()
+    }
+  }
+
+  function clearConversation() {
+    heldMessage.stop()
+    awaitingResponse = false
+    promptMessage = ""
+    responseVisible = false
+    conversationMessage = ""
+    conversationError = false
+  }
+
+  // Escape while PAM waits: drop the attempt without counting it as a failure.
   function cancelPasswordAttempt() {
     if (pinRecovery) { stopPinRecovery("cancelled"); return }
-    if (authenticatingPassword) settlePasswordAttempt(passwordPam, passwordAttempt, false, true)
-    else clearPasswordPrompt()
+    if (!authenticatingPassword) return
+    authenticatingPassword = false
+    pendingPassword = ""
+    enteredPassword = ""
+    clearConversation()
+    if (passwordPam.active) passwordPam.abort()
+    runWake()
   }
 
-  function completePasswordAttempt(context, attempt, result) {
-    settlePasswordAttempt(context, attempt, result === PamResult.Success, false)
+  // onError and onCompleted can both fire; settle each password attempt once
+  // and always clear pendingPassword even if the lock was already dismissed.
+  function handlePasswordFailure() {
+    if (!authenticatingPassword) return
+
+    authenticatingPassword = false
+    pendingPassword = ""
+    heldMessage.stop()
+    // Keep what PAM said was wrong, but not what it asked or said on the way.
+    awaitingResponse = false
+    promptMessage = ""
+    responseVisible = false
+    if (!conversationError) conversationMessage = ""
+    if (!lockRequested) return
+
+    enteredPassword = ""
+    failedAttempts += 1
+    failureMessage = I18n.t("lock.authenticationFailed").arg(I18n.formatNumber(failedAttempts))
+    runWake()
   }
 
+  // Reset work PIN: the companion's helper runs PAM's PIN change for this user and
+  // relays its conversation as JSON lines. It never unlocks.
   function beginPinRecovery() {
-    if (!lockRequested || authenticatingPassword || passwordPam || pinRecovery) return
+    if (!lockRequested || authenticatingPassword || pinRecovery) return
     if (!pinRecoveryAvailable) {
       lastRecoveryResult = "failed"
       failureMessage = "PIN recovery helper unavailable; normal sign-in remains available."
@@ -526,9 +586,8 @@ Item {
       failureMessage = "Try PIN reset again in " + wait + "."
       return
     }
-    clearPasswordPrompt()
-    passwordNotices = []
-    passwordMessageIsError = false
+    enteredPassword = ""
+    clearConversation()
     failureMessage = ""
     lastRecoveryResult = "none"
     recoveryAttempt += 1
@@ -551,7 +610,7 @@ Item {
     try { message = JSON.parse(line) } catch (error) { stopPinRecovery("failed"); return }
     if (!message || typeof message !== "object" || Array.isArray(message) || context.resultReceived) { stopPinRecovery("failed"); return }
     if (message.type === "result" && typeof message.success === "boolean") {
-      clearPasswordPrompt()
+      clearPrompt()
       context.resultReceived = true
       context.reportedSuccess = message.success
       return
@@ -562,15 +621,15 @@ Item {
       stopPinRecovery("failed")
       return
     }
-    clearPasswordPrompt()
-    passwordMessageIsError = message.type === "error"
+    clearPrompt()
     if (message.type === "prompt") {
       if (typeof message.visible !== "boolean") { stopPinRecovery("failed"); return }
-      passwordPrompt = message.text
-      passwordResponseVisible = message.visible
-      awaitingPasswordResponse = true
-    } else {
-      addPasswordNotice(message.text)
+      promptMessage = message.text.trim()
+      responseVisible = message.visible
+      awaitingResponse = true
+    } else if (message.text.length > 0) {
+      conversationMessage = message.text
+      conversationError = message.type === "error"
     }
     runWake()
   }
@@ -583,9 +642,9 @@ Item {
     recoveringPIN = false
     recoveryAttempt += 1
     lastRecoveryResult = result
-    clearPasswordPrompt()
-    passwordNotices = ["PIN change stopped; it may already have completed. Sign in to check."]
-    passwordMessageIsError = result === "failed"
+    clearPrompt()
+    conversationMessage = "PIN change stopped; it may already have completed. Sign in to check."
+    conversationError = result === "failed"
     if (!context.running) {
       finishPinRecovery(context, context.attemptId, 1)
       return
@@ -608,8 +667,8 @@ Item {
     pinRecoveryStopTimer.stop()
     if (currentPinRecovery(context, attempt)) {
       lastRecoveryResult = exitCode === 0 && context.reportedSuccess ? "success" : "failed"
-      passwordNotices = [lastRecoveryResult === "success" ? "PIN updated; sign in with the new PIN." : "PIN change failed; sign in to check or retry recovery."]
-      passwordMessageIsError = lastRecoveryResult !== "success"
+      conversationMessage = lastRecoveryResult === "success" ? "PIN updated; sign in with the new PIN." : "PIN change failed; sign in to check or retry recovery."
+      conversationError = lastRecoveryResult !== "success"
     }
     // Space out failed or cancelled attempts: 30 s, doubling up to 15 min.
     if (lastRecoveryResult === "success") {
@@ -621,7 +680,7 @@ Item {
     recoveringPIN = false
     pinRecovery = null
     authenticatingPassword = false
-    clearPasswordPrompt()
+    clearPrompt()
     context.destroy()
     // PIN replacement success NEVER unlocks. A new authentication is required.
     runWake()
@@ -749,20 +808,20 @@ Item {
       LockView {
         id: lockView
         anchors.fill: parent
+        readonly property var wallpaperRequest: root.lockWallpaperRequest(lockSurface.screen, width, height)
         backgroundPath: root.backgroundPath
         videoPosterPath: root.videoPosterPath
-        backgroundVersion: root.backgroundVersion
+        backgroundVersion: wallpaperRequest.version
+        backgroundVersionPrefix: wallpaperRequest.versionPrefix
+        wallpaperDecodeSize: Qt.size(wallpaperRequest.width, wallpaperRequest.height)
         fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
         fingerprintUnavailable: root.fingerprintUnavailable
         authenticatingPassword: root.authenticatingPassword
-        awaitingResponse: root.awaitingPasswordResponse
-        responseVisible: root.passwordResponseVisible
-        conversationMessage: root.passwordNotices.join("\n\n")
-        promptMessage: root.passwordPrompt
-        warningMessage: root.lockWarning
-        onRecoveryRequested: root.beginPinRecovery()
-        conversationError: root.passwordMessageIsError
-        onCancelRequested: root.cancelPasswordAttempt()
+        awaitingResponse: root.awaitingResponse
+        promptMessage: root.promptMessage
+        responseVisible: root.responseVisible
+        conversationMessage: root.conversationMessage
+        conversationError: root.conversationError
         failureMessage: root.failureMessage
         failedAttempts: root.failedAttempts
         inputEnabled: root.lockRequested
@@ -770,6 +829,9 @@ Item {
         passwordText: root.enteredPassword
         onPasswordTextEdited: function(password) { root.enteredPassword = password }
         onSubmitPassword: function(password) { root.submitPassword(password) }
+        onCancelRequested: root.cancelPasswordAttempt()
+        warningMessage: root.lockWarning
+        onRecoveryRequested: root.beginPinRecovery()
         onClearFailureRequested: root.failureMessage = ""
         onWakeRequested: root.runWake()
       }
@@ -793,9 +855,12 @@ Item {
 
     LockView {
       anchors.fill: parent
+      readonly property var wallpaperRequest: root.lockWallpaperRequest(previewWindow.screen, width, height)
       backgroundPath: root.backgroundPath
       videoPosterPath: root.videoPosterPath
-      backgroundVersion: root.backgroundVersion
+      backgroundVersion: wallpaperRequest.version
+      backgroundVersionPrefix: wallpaperRequest.versionPrefix
+      wallpaperDecodeSize: Qt.size(wallpaperRequest.width, wallpaperRequest.height)
       fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
       fingerprintUnavailable: root.fingerprintUnavailable
       authenticatingPassword: false
@@ -813,40 +878,32 @@ Item {
     }
   }
 
-  Component {
-    id: passwordPamFactory
-    PamContext {
-      id: conversation
-      property int attemptId: 0
-      config: "omarchy-himmelblau-lock-password"
-      user: root.userName
-      onPamMessage: root.handlePasswordMessage(conversation, attemptId)
-      onCompleted: function(result) { root.completePasswordAttempt(conversation, attemptId, result) }
-      onError: function(error) { root.handlePasswordFailure(conversation, attemptId) }
+  PamContext {
+    id: passwordPam
+    config: root.passwordPamService()
+    user: root.userName
+
+    onPamMessage: root.handlePasswordMessage()
+
+    onCompleted: function(result) {
+      if (!root.authenticatingPassword) return
+      if (!root.lockRequested) {
+        root.authenticatingPassword = false
+        root.pendingPassword = ""
+        return
+      }
+      if (result === PamResult.Success) {
+        root.authenticatingPassword = false
+        root.pendingPassword = ""
+        root.clearConversation()
+        root.finishUnlock()
+      } else {
+        root.handlePasswordFailure()
+      }
     }
-  }
 
-  Timer {
-    id: pinRecoveryStopTimer
-    interval: 2000
-    onTriggered: root.escalatePinRecoveryStop()
-  }
-
-  Component {
-    id: pinRecoveryFactory
-    Process {
-      id: recovery
-      property int attemptId: 0
-      property bool startedOnce: false
-      property bool reportedSuccess: false
-      property bool resultReceived: false
-      property int messageCount: 0
-      command: ["/usr/lib/omarchy-himmelblau/pin-change"]
-      stdinEnabled: true
-      stdout: SplitParser { onRead: function(data) { root.handlePinRecoveryLine(recovery, attemptId, data) } }
-      onStarted: startedOnce = true
-      onRunningChanged: if (!running && !startedOnce) root.finishPinRecovery(recovery, attemptId, 1)
-      onExited: function(exitCode) { root.finishPinRecovery(recovery, attemptId, exitCode) }
+    onError: function(error) {
+      root.handlePasswordFailure()
     }
   }
 
@@ -868,24 +925,71 @@ Item {
     }
   }
 
-  // The lock only starts decoding its wallpaper once locked, and a machine
-  // suspending right after locking froze that decode partway: waking showed
-  // the password field on a bare background, then the wallpaper popped in.
-  // Keep each screen's lock wallpaper decoded in the image cache ahead of
-  // time, as the lock view requests it (same URL, the screen's logical size,
-  // PreserveAspectCrop), so the lock draws it on its first frame.
+  // The desktop background service already decodes and caches still wallpapers
+  // per output at physical screen size. Sharing that cache entry per output
+  // avoids decoding the wallpaper twice at startup and on theme changes, and
+  // avoids holding a second copy in RAM. Video posters, in-place overwrites,
+  // outputs without a desktop panel, and sessions without the background
+  // service keep the hidden preload so suspend-after-lock still draws frame 1.
+  readonly property var backgroundService: {
+    var _ = root.shell ? root.shell.services : null
+    return root.shell ? root.shell.serviceFor("omarchy.background") : null
+  }
   readonly property string lockWallpaperPath: videoBackground ? videoPosterPath : backgroundPath
   readonly property string lockWallpaperUrl: lockWallpaperPath && !Util.isVideoPath(lockWallpaperPath)
-    ? Util.fileUrl(lockWallpaperPath) + (backgroundVersion ? "?v=" + backgroundVersion : "")
+    ? Util.fileUrl(lockWallpaperPath) + "?lockv=" + backgroundVersion
     : ""
+
+  Connections {
+    target: root.backgroundService
+    function onDisplayedBackgroundChanged() {
+      root.refreshBackground()
+    }
+  }
+
+  function desktopStillEntry(screen) {
+    if (!screen || videoBackground || !backgroundPath) return null
+    if (!backgroundService || typeof backgroundService.stillCacheEntry !== "function") return null
+    return backgroundService.stillCacheEntry(screen, backgroundPath, backgroundSignature)
+  }
+
+  function desktopStillPending(screen) {
+    if (!screen || lockRequested || videoBackground || !backgroundPath) return false
+    if (!backgroundService || typeof backgroundService.stillPending !== "function") return false
+    if (readlinkProc.running) return true
+    return backgroundService.stillPending(screen, backgroundPath, backgroundSignature)
+  }
+
+  function lockWallpaperRequest(screen, fallbackWidth, fallbackHeight) {
+    var entry = desktopStillEntry(screen)
+    if (entry) {
+      return {
+        version: entry.version,
+        versionPrefix: "v",
+        width: entry.width,
+        height: entry.height,
+        shared: true
+      }
+    }
+    return {
+      version: backgroundVersion,
+      versionPrefix: "lockv",
+      width: fallbackWidth,
+      height: fallbackHeight,
+      shared: false
+    }
+  }
 
   Variants {
     model: Quickshell.screens
 
     Image {
       required property var modelData
+      // Skip the hidden preload on outputs where the desktop background panel
+      // already owns this still (or is probing its native dimensions at startup).
+      readonly property bool desktopOwnsOutput: root.desktopStillEntry(modelData) !== null || root.desktopStillPending(modelData)
       visible: false
-      source: root.lockWallpaperUrl
+      source: desktopOwnsOutput ? "" : root.lockWallpaperUrl
       sourceSize.width: modelData.width
       sourceSize.height: modelData.height
       fillMode: Image.PreserveAspectCrop
@@ -933,8 +1037,9 @@ Item {
       if (slept && root.lockRequested && root.fingerprintPaused) {
         stop()
         root.fingerprintSleptWhilePaused = true
-        root.resumeFingerprint()
-        root.armBlankTimer(idleBlankTimer.resumeMs)
+        // A panel blanked before the sleep stays dark through the resume, and
+        // opening the lid is no input that would light it.
+        root.runWake(idleBlankTimer.resumeMs)
       } else if (slept || !root.fingerprintPaused || --ticksLeft <= 0) {
         stop()
       }
@@ -950,7 +1055,7 @@ Item {
 
   Process {
     id: readlinkProc
-    command: ["bash", "-c", "path=$(readlink -f -- \"$1\") && printf '%s\\n%s\\n' \"$path\" \"$(stat -Lc %Y:%s -- \"$path\" 2>/dev/null)\"", "_", root.currentBackgroundLink]
+    command: ["bash", "-c", "path=$(readlink -f -- \"$1\") && printf '%s\\n%s\\n' \"$path\" \"$(stat -Lc '%y:%s:%i' -- \"$path\" 2>/dev/null)\"", "_", root.currentBackgroundLink]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
@@ -1050,7 +1155,21 @@ Item {
       // prompt waiting for the user blanks like the idle lock. The
       // fingerprint PAM stays armed for the whole lock, so gating on
       // `authenticating` here would keep the panel lit until unlock.
-      if (root.lockRequested && (!root.authenticatingPassword || root.awaitingPasswordResponse)) root.runBlank()
+      if (root.lockRequested && (!root.authenticatingPassword || root.awaitingResponse)) root.runBlank()
+    }
+  }
+
+  // Hyprland lights the panel for any key, but a bound key like volume never
+  // reaches the lock surface, so nothing re-arms the blank and the lock stays
+  // lit. Blank once input has been quiet for the run-up and no countdown is
+  // pending, so the resume run-up is left alone.
+  IdleMonitor {
+    id: lockIdleMonitor
+    enabled: root.lockRequested
+    timeout: idleBlankTimer.idleMs / 1000
+    respectInhibitors: false
+    onIsIdleChanged: {
+      if (isIdle && root.lockRequested && !root.authenticatingPassword && !idleBlankTimer.running) root.runBlank()
     }
   }
 
@@ -1104,23 +1223,47 @@ Item {
     }
   }
 
+  Timer {
+    id: pinRecoveryStopTimer
+    interval: 2000
+    onTriggered: root.escalatePinRecoveryStop()
+  }
+
+  Component {
+    id: pinRecoveryFactory
+    Process {
+      id: recovery
+      property int attemptId: 0
+      property bool startedOnce: false
+      property bool reportedSuccess: false
+      property bool resultReceived: false
+      property int messageCount: 0
+      command: ["/usr/lib/omarchy-himmelblau/pin-change"]
+      stdinEnabled: true
+      stdout: SplitParser { onRead: function(data) { root.handlePinRecoveryLine(recovery, attemptId, data) } }
+      onStarted: startedOnce = true
+      onRunningChanged: if (!running && !startedOnce) root.finishPinRecovery(recovery, attemptId, 1)
+      onExited: function(exitCode) { root.finishPinRecovery(recovery, attemptId, exitCode) }
+    }
+  }
+
   // Cancel only an unanswered input prompt after a minute without user activity.
   // Silent PAM/network waits have their own backend timeouts.
   Timer {
     id: conversationIdleTimer
     interval: 60000
     onTriggered: {
-      if (root.authenticatingPassword && root.awaitingPasswordResponse) root.cancelPasswordAttempt()
+      if (root.authenticatingPassword && root.awaitingResponse) root.cancelPasswordAttempt()
     }
   }
 
-  onAwaitingPasswordResponseChanged: {
-    if (authenticatingPassword && awaitingPasswordResponse) conversationIdleTimer.restart()
+  onAwaitingResponseChanged: {
+    if (authenticatingPassword && awaitingResponse) conversationIdleTimer.restart()
     else conversationIdleTimer.stop()
   }
 
   onAuthenticatingPasswordChanged: {
-    if (authenticatingPassword && awaitingPasswordResponse) conversationIdleTimer.restart()
+    if (authenticatingPassword && awaitingResponse) conversationIdleTimer.restart()
     else conversationIdleTimer.stop()
     if (!lockRequested) return
     if (authenticatingPassword) idleBlankTimer.stop()
@@ -1210,6 +1353,12 @@ Item {
 
     function isLocked(): string {
       return root.currentlyLocked() ? "true" : "false"
+    }
+
+    function wake(): string {
+      if (!root.currentlyLocked()) return "unlocked"
+      root.runWake()
+      return "ok"
     }
 
     function status(): string {

@@ -1,23 +1,22 @@
 # Maintainer: 9Spokes OSS
 pkgname=omarchy-himmelblau
-pkgver=0.6.2
+pkgver=0.7.0
 pkgrel=1
 pkgdesc='Experimental explicit Omarchy companion for an existing Himmelblau installation'
 arch=('x86_64')
 url='https://github.com/9spokes-oss/omarchy-himmelblau'
 license=('MIT')
-depends=('sddm-himmelblau=0.21.0-5' 'himmelblau>=4.0.8' 'omarchy' 'python' 'patch' 'pam')
+depends=('himmelblau>=4.0.8' 'omarchy' 'python' 'patch' 'pam')
 makedepends=('make')
 # Build from a reviewed checkout; no install hooks or network/source substitution.
-source=('source.tar.gz' 'native-payload.json')
-sha256sums=('@SOURCE_SHA256@' '@NATIVE_PAYLOAD_SHA256@')
+source=('source.tar.gz')
+sha256sums=('@SOURCE_SHA256@')
 build() {
   local _repo="$srcdir/omarchy-himmelblau"
   make -B -C "$_repo" build/pin-change
 }
 package() {
   local _repo="$srcdir/omarchy-himmelblau"
-  install -Dm644 "$srcdir/native-payload.json" "$pkgdir/usr/share/omarchy-himmelblau/native-payload.json"
   make -C "$_repo" DESTDIR="$pkgdir" install
   install -Dm644 "$_repo/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

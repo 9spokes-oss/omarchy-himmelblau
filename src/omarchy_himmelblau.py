@@ -16,9 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-VERSION = '0.6.2'
-# The one sddm-himmelblau release this companion supports (tests/test_versions.py).
-NATIVE_VERSION = '0.21.0-5'
+VERSION = '0.7.0'
 ASSETS = Path('/usr/share/omarchy-himmelblau')
 COMMAND_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
 OMARCHY_ENV = {'OMARCHY_PATH': '/usr/share/omarchy'}
@@ -28,14 +26,6 @@ JOURNAL_FORMAT = 1
 STOCK_PAM = Path('/etc/pam.d/omarchy-lock-password')
 SYSTEM_AUTH = Path('/etc/pam.d/system-auth')  # Owned: patched from its baseline (below).
 SYSTEM_LOGIN = Path('/etc/pam.d/system-login')  # Watched: must stay pristine pambase.
-# Omarchy's installer edits SDDM's PAM files. Replacing sddm with the native package saves
-# those edits as .pacsave and installs the defaults; setup puts Omarchy's edits back.
-SDDM_PAMS = (Path('/etc/pam.d/sddm'), Path('/etc/pam.d/sddm-autologin'))
-# sddm-himmelblau NATIVE_VERSION's own copies of SDDM_PAMS, by name.
-NATIVE_SDDM_PAMS = {
-    'sddm': 'd7394292a65ae463926c2c3d2cb4e67bbfeb20995450c8e4c92fe5a28e7c4254',
-    'sddm-autologin': '1a84cf752782b03b53f66188013bf7e4af4f5e6feb7266bfe58c3faaa20777b4',
-}
 # system-auth baselines: pristine pambase, or Omarchy's install-time lockout tuning of it
 # (install/config/increase-lockout-limit.sh). The state's restore_kind names the one setup
 # found; rollback restores it.
@@ -57,28 +47,51 @@ AAD_TOOL_LINES = (
 PAM = Path('/etc/pam.d/omarchy-himmelblau-lock-password')
 LOCK = Path('/usr/share/omarchy/shell/plugins/lock/Service.qml')
 CONFIG = Path('/etc/himmelblau/himmelblau.conf')
-THEME = Path('/usr/share/sddm/themes/omarchy')
-COPY_THEME = Path('/usr/share/sddm/themes/omarchy-himmelblau')
-OVERRIDE = Path('/etc/sddm.conf.d/99-z-himmelblau.conf')
-SDDM_CONF = Path('/etc/sddm.conf')
-SDDM_CONF_DIRS = (Path('/usr/lib/sddm/sddm.conf.d'), Path('/etc/sddm.conf.d'))
+# Omarchy 4.6's login: greetd. omarchy-system-login rewrites /etc/greetd/config.toml on a
+# reset, at provisioning and on `omarchy system login`, autologin included, and refuses
+# UPNs; Omarchy's greeter answers only PAM's first prompt. setup points greetd at the
+# companion's own configuration instead (a unit drop-in), which runs the companion's copy
+# of the login screen (login/generate.py) and signs nobody in at boot.
+GREETD_CONFIG = Path('/etc/greetd/omarchy-himmelblau.toml')
+GREETD_DROPIN = Path('/etc/systemd/system/greetd.service.d/90-omarchy-himmelblau.conf')
+GREETD_EXEC = f'/usr/bin/greetd --config {GREETD_CONFIG}'
+LOGIN = Path('/usr/lib/omarchy-himmelblau/login')
+SPLASH = Path('/usr/share/omarchy/default/splash')
+GREETD_CONFIG_CONTENT = b'''# omarchy-himmelblau's greetd configuration, managed by omarchy-himmelblau setup.
+# greetd.service.d/90-omarchy-himmelblau.conf points greetd here: config.toml, which
+# omarchy-system-login writes, is not read. No initial_session: nobody is signed in at
+# boot without authenticating.
+
+[terminal]
+vt = 1
+text_mode = false
+
+[general]
+service = "omarchy-login"
+
+[default_session]
+command = "/usr/lib/omarchy-himmelblau/login/greeter --ask-user"
+user = "greeter"
+'''
+GREETD_DROPIN_CONTENT = f'''# Managed by omarchy-himmelblau setup: greetd reads the companion's configuration,
+# not the config.toml omarchy-system-login writes, so a reset, provisioning or
+# `omarchy system login` can't bring back autologin or a login screen without Entra
+# sign-in. omarchy-himmelblau rollback removes it.
+[Service]
+ExecStart=
+ExecStart={GREETD_EXEC}
+'''.encode()
+# Omarchy's omarchy-settings copies its own nsswitch.conf over this one on every install
+# or upgrade, dropping the himmelblau sources the himmelblau package added.
+NSSWITCH = Path('/etc/nsswitch.conf')
+NSS_DATABASES = ('passwd', 'group', 'shadow')
+SERVICES = ('himmelblaud.service', 'himmelblaud-tasks.service')
 SUDOERS = Path('/etc/sudoers.d/90-himmelblau-user')
 RECOVERY_ACCOUNT = Path('/etc/omarchy-himmelblau/recovery-account')
-NATIVE_PAYLOAD = Path('/usr/share/omarchy-himmelblau/native-payload.json')
-NATIVE_EXECUTABLES = tuple(Path(path) for path in (
-    '/usr/bin/sddm', '/usr/bin/sddm-greeter', '/usr/bin/sddm-greeter-qt6',
-    '/usr/lib/sddm/sddm-helper', '/usr/lib/sddm/sddm-helper-start-wayland',
-    '/usr/lib/sddm/sddm-helper-start-x11user'))
-NATIVE_COMPONENTS = (Path('/usr/lib/qt/qml/SddmComponents'), Path('/usr/lib/qt6/qml/SddmComponents'))
 PIN_PAM = Path('/etc/pam.d/omarchy-himmelblau-pin-change')
 PIN_PAM_CONTENT = (b'# Dedicated current-user PIN replacement; no session unlock.\n'
                    b'account [success=ok default=die] pam_himmelblau.so\n'
                    b'password required pam_himmelblau.so\n')
-OVERRIDE_CONTENT = b'[Theme]\nCurrent=omarchy-himmelblau\n'
-SDDM_PIN_PAM = Path('/etc/pam.d/sddm-himmelblau-pin-change')
-SDDM_PIN_PAM_CONTENT = (b'# Native SDDM PIN replacement; a successful change never starts a session.\n'
-                        b'account [success=ok default=die] pam_himmelblau.so\n'
-                        b'password required pam_himmelblau.so\n')
 LOCAL_PASSWD = Path('/etc/passwd')
 CONFIG_LAYERS = (Path('/usr/lib/himmelblau/himmelblau.conf'), Path('/run/himmelblau/himmelblau.conf'))
 SERVER_CONFIG = Path('/var/cache/himmelblaud/himmelblau.conf')
@@ -140,11 +153,6 @@ def unlink_durable(path, missing_ok=False):
     safe(path).unlink(missing_ok=missing_ok)
     if path.parent.exists():
         fsync_directory(path.parent)
-
-
-def rmdir_durable(path):
-    path.rmdir()
-    fsync_directory(path.parent)
 
 
 def atomic(path, data, mode, uid=None, gid=None):
@@ -223,7 +231,7 @@ def older_release(version):
     if entry is None:
         return None
     if (not isinstance(entry, dict)
-            or any(not isinstance(entry.get(key), str) for key in ('sddm-conversation', 'lock-pam'))
+            or not isinstance(entry.get('lock-pam'), str)
             or not isinstance(entry.get('plugin-files'), dict)):
         raise Error(f'Invalid {ASSETS / "patches.json"} release entry: {version}')
     return entry
@@ -678,37 +686,6 @@ def state_entry(entry):
     return {key: value for key, value in entry.items() if key != 'data'}
 
 
-def theme_directories(entries):
-    directories = set()
-    for entry in entries:
-        path = Path(entry['path'])
-        if path.is_relative_to(COPY_THEME):
-            parent = path.parent
-            while parent.is_relative_to(COPY_THEME):
-                directories.add(parent)
-                if parent == COPY_THEME:
-                    break
-                parent = parent.parent
-    return sorted(directories, key=lambda path: (len(path.parts), str(path)))
-
-
-def checked_theme_directories(entries):
-    directories = theme_directories(entries)
-    paths = (Path(entry['path']) for entry in entries)
-    expected = {path for path in paths if path.is_relative_to(COPY_THEME)}
-    if COPY_THEME.is_dir():
-        for path in COPY_THEME.rglob('*'):
-            if (path.is_symlink() or (path.is_dir() and path not in directories)
-                    or (not path.is_dir() and path not in expected)):
-                raise Error(f'Unexpected companion theme entry: {path}')
-    for directory in directories:
-        safe(directory / '.guard')
-        if (not directory.is_dir()
-                or (directory.stat().st_uid, directory.stat().st_gid) != owner()):
-            raise Error(f'Unowned or missing companion theme directory: {directory}')
-    return directories
-
-
 @exclusive
 def setup(domain, user, admin=False):
     domain, user = identity(domain, user)
@@ -721,18 +698,16 @@ def setup(domain, user, admin=False):
         print('Already set up; no changes')
         return
     # Before any check: every file setup may write or delete, as it is now.
-    seen = snapshot([RECOVERY_ACCOUNT, PAM, PIN_PAM, SYSTEM_AUTH, SYSTEM_LOGIN, CONFIG, OVERRIDE,
-                     SUDOERS, *map(pacnew, (SYSTEM_AUTH, SYSTEM_LOGIN)), *SDDM_PAMS,
-                     *map(pacsave, SDDM_PAMS)])
-    native_sddm_contract()
-    require_no_autologin()
+    seen = snapshot([RECOVERY_ACCOUNT, PAM, PIN_PAM, GREETD_CONFIG, GREETD_DROPIN, SYSTEM_AUTH,
+                     SYSTEM_LOGIN, CONFIG, SUDOERS, *map(pacnew, (SYSTEM_AUTH, SYSTEM_LOGIN))])
+    for issue in nss_issues() + service_issues() + login_issues():
+        raise Error(issue)
     version = installed_pambase()
     release = pambase_release(version)
     for path in (SYSTEM_AUTH, SYSTEM_LOGIN):
         if read(pacnew(path)) is not None or pacnew(path).is_symlink():
             raise Error(f'Pending pambase update: {pacnew(path)}; merge it first')
     kind, baseline_auth, pristine_login = pambase_baseline(release)
-    sddm_pams = omarchy_sddm_restores()
     principal = administrator(user)
     recovery_parent()
     if read(RECOVERY_ACCOUNT) is not None:
@@ -748,9 +723,12 @@ def setup(domain, user, admin=False):
     if read(PAM) is not None:
         raise Error(f'{PAM} exists but is not managed')
     add(PAM, patch_source('lock-pam', original_pam))
-    if read(PIN_PAM) is not None:
-        raise Error(f'{PIN_PAM} exists but is not managed')
-    add(PIN_PAM, PIN_PAM_CONTENT)
+    # The configuration before the drop-in that points greetd at it (rollback: reversed).
+    for path in (PIN_PAM, GREETD_CONFIG, GREETD_DROPIN):
+        require_root_directory(path.parent)
+        if read(path) is not None or path.is_symlink():
+            raise Error(f'{path} exists but is not managed')
+        add(path, generated()[path])
     # system-auth rolls back to its baseline, even when setup started from aad-tool's
     # layout, so rollback can never bring that layout back.
     auth = planned(SYSTEM_AUTH, patched_system_auth(release, kind, baseline_auth), 0o644)
@@ -760,30 +738,9 @@ def setup(domain, user, admin=False):
     lock = read(LOCK)
     if lock is None:
         raise Error('Missing Omarchy lock source')
-    patch_source('lock-conversation', lock)
-    patch_source('lock-view', read(LOCK.parent / 'LockView.qml') or b'')
+    supported_source_hash('lock-conversation', lock)
+    supported_source_hash('lock-view', read(LOCK.parent / 'LockView.qml') or b'')
     add(CONFIG, managed_config(read(CONFIG), domain, user), 0o644)
-    if COPY_THEME.exists() or COPY_THEME.is_symlink():
-        raise Error(f'{COPY_THEME} exists but is not managed')
-    if THEME.is_symlink() or not THEME.is_dir():
-        raise Error('Expected original SDDM theme directory')
-    theme_files = sorted(THEME.rglob('*'))
-    if not theme_files:
-        raise Error('Empty original SDDM theme')
-    for source in theme_files:
-        if source.is_symlink():
-            raise Error('Symlink in original SDDM theme refused')
-        if source.is_dir():
-            continue
-        content = read(source)
-        if source.name == 'Main.qml':
-            content = patch_source('sddm-conversation', content)
-        add(COPY_THEME / source.relative_to(THEME), content)
-    if not any(p.name == 'Main.qml' for p in theme_files):
-        raise Error('Original theme Main.qml missing')
-    if read(OVERRIDE) is not None:
-        raise Error(f'{OVERRIDE} exists but is not managed')
-    add(OVERRIDE, OVERRIDE_CONTENT)
     if admin:
         if read(SUDOERS) is not None:
             raise Error(f'{SUDOERS} exists but is not managed')
@@ -803,16 +760,12 @@ def setup(domain, user, admin=False):
         metadata = SYSTEM_LOGIN.stat()
         files.append((SYSTEM_LOGIN, pristine_login, stat.S_IMODE(metadata.st_mode),
                       metadata.st_uid, metadata.st_gid))
-    # Restored, not owned: rollback leaves Omarchy's SDDM PAM edits in place.
-    files += sddm_pams
-    # The theme copy didn't exist when setup checked: none of its files may appear since.
-    seen.update({Path(entry['path']): None for entry in changes
-                 if Path(entry['path']).is_relative_to(COPY_THEME)})
     # A failed setup runs from a live session, so its undo skips the locker check.
-    transact('setup', state, files,
-             [(directory, 0o755) for directory in theme_directories(changes)],  # Public greeter assets.
-             expected=seen)
-    print('Root setup complete.')
+    transact('setup', state, files, expected=seen)
+    reload_units()
+    print(f'Root setup complete. greetd now reads {GREETD_CONFIG}: the login screen asks who '
+          'signs in, and nobody is signed in at boot, local accounts included (Omarchy\'s '
+          'autologin ends). Reboot to start it; rollback restores Omarchy\'s login screen.')
 
 
 @exclusive
@@ -889,54 +842,6 @@ def pambase_release(version):
         raise Error(f'Unsupported pambase {version}: review and merge '
                     f'{pacnew(SYSTEM_AUTH)} by hand')
     return entry
-
-
-def pacsave(path):
-    return path.with_name(path.name + '.pacsave')
-
-
-def omarchy_sddm_pam(path, data):
-    """data with the edits Omarchy's installer makes to SDDM's PAM files, as its sed
-    would: install/login/sddm.sh drops gnome-keyring's auth and password lines, and
-    install/config/increase-lockout-limit.sh moves sddm-autologin's faillock reset to
-    after pam_permit."""
-    lines = data.splitlines(keepends=True)
-    if path.name == 'sddm':
-        return b''.join(line for line in lines
-                        if not re.search(rb'-(auth|password).*pam_gnome_keyring\.so', line))
-    result = []
-    for line in lines:
-        if re.search(rb'pam_faillock\.so (preauth|authsucc)', line):
-            continue
-        result.append(line)
-        if re.search(rb'auth.*pam_permit\.so', line):
-            result.append(b'auth        required    pam_faillock.so authsucc\n')
-    return b''.join(result)
-
-
-def omarchy_sddm_restores():
-    """Writes that put back Omarchy's SDDM PAM edits after the native package replaced
-    sddm: each .pacsave must be exactly Omarchy's edit of the package's file, and the
-    installed file must still be the package's (an administrator's later edit to a line
-    Omarchy's edit drops would otherwise compare equal and be lost)."""
-    writes = []
-    for path in SDDM_PAMS:
-        saved = read(pacsave(path))
-        if saved is None:
-            continue
-        current = read(path)
-        if current is None or digest(current) != NATIVE_SDDM_PAMS[path.name]:
-            raise Error(f'{path} is not sddm-himmelblau {NATIVE_VERSION} as installed, so '
-                        f'{pacsave(path)} cannot be checked against it; review and merge it '
-                        'by hand, then remove it')
-        if omarchy_sddm_pam(path, current) != saved:
-            raise Error(f"{pacsave(path)} is not Omarchy's edit of {path}; review and merge "
-                        'it by hand, then remove it')
-        require_safe_pam_file(path)
-        metadata = path.stat()
-        writes += [(path, saved, stat.S_IMODE(metadata.st_mode), metadata.st_uid, metadata.st_gid),
-                   (pacsave(path), None, 0, 0, 0)]
-    return writes
 
 
 def omarchy_tuned(data):
@@ -1104,142 +1009,148 @@ def pambase_issues(state):
     if read(pacnew(SYSTEM_LOGIN)) is not None:
         issues.append(f'Pending pambase update: {pacnew(SYSTEM_LOGIN)}; {SYSTEM_LOGIN} must be '
                       'pristine pambase: merge it by hand, then run doctor')
-    for path in SDDM_PAMS:
-        if read(pacsave(path)) is not None:
-            issues.append(f"{pacsave(path)} exists: replacing sddm set aside Omarchy's edits "
-                          f'to {path}; restore them by hand (docs/sddm.md), then run doctor')
     return issues
+
+
+def generated():
+    """Files setup writes from nothing but this release; repair puts back a deleted one."""
+    return {PIN_PAM: PIN_PAM_CONTENT, GREETD_CONFIG: GREETD_CONFIG_CONTENT,
+            GREETD_DROPIN: GREETD_DROPIN_CONTENT}
+
+
+def require_root_directory(path):
+    """A directory only root can change, so a file setup writes in it can't be replaced."""
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        raise Error(f'Missing directory {path}') from None
+    if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.geteuid()
+            or stat.S_IMODE(metadata.st_mode) & 0o022):
+        raise Error(f'{path} must be a directory owned by root, writable only by root')
+    no_extended_acl(path)
+
+
+def login_issues():
+    """The companion's login screen, as the package installed it."""
+    try:
+        pinned = login_pins()
+    except Error as error:
+        return [str(error)]
+    greeter = LOGIN / 'greeter'
+    if not greeter.is_file() or not os.access(greeter, os.X_OK) or 'greeter' not in pinned:
+        return [f'{LOGIN} is incomplete: reinstall omarchy-himmelblau']
+    return []
+
+
+def login_pins():
+    """Omarchy's login screen files the companion's copy was made from: {name: sha256}."""
+    pinned = {}
+    for line in (read(LOGIN / 'upstream.sha256') or b'').decode('utf-8', 'replace').splitlines():
+        digest_, _, name = line.partition('  ')
+        if not re.fullmatch(r'[0-9a-f]{64}', digest_) or not re.fullmatch(r'[A-Za-z0-9_./-]+', name):
+            raise Error(f'Unreadable {LOGIN / "upstream.sha256"}: reinstall omarchy-himmelblau')
+        pinned[name] = digest_
+    if not pinned:
+        raise Error(f'Missing {LOGIN / "upstream.sha256"}: reinstall omarchy-himmelblau')
+    return pinned
+
+
+def greetd_unit():
+    """greetd's effective ExecStart and running PID, as systemd has loaded them."""
+    try:
+        result = run(['/usr/bin/systemctl', 'show', 'greetd.service', '--property=ExecStart',
+                      '--property=MainPID'], text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        raise Error('Could not ask systemd how greetd starts') from None
+    return dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+
+
+def greetd_issues():
+    try:
+        exec_start = greetd_unit().get('ExecStart', '')
+    except Error as error:
+        return [str(error)]
+    if exec_start.count('argv[]=') != 1 or f'argv[]={GREETD_EXEC} ;' not in exec_start:
+        return [f'greetd does not read {GREETD_CONFIG}, so Omarchy\'s own login screen and '
+                'config.toml, autologin included, are in effect: another drop-in or an edited '
+                f'unit overrides {GREETD_DROPIN}, or systemd has not reloaded it (sudo systemctl '
+                'daemon-reload)']
+    return []
+
+
+def login_warnings():
+    """Safe but degraded login states, for doctor to report without failing."""
+    warnings = []
+    try:
+        pid = greetd_unit().get('MainPID', '0')
+        if re.fullmatch(r'[1-9][0-9]{0,9}', pid):
+            command = (read(Path('/proc', pid, 'cmdline')) or b'').split(b'\0')
+            if GREETD_EXEC.split()[-1].encode() not in command:
+                warnings.append('The running greetd started without the companion\'s '
+                                'configuration; the work login screen starts at the next boot')
+    except (Error, OSError):
+        warnings.append('Could not check the running greetd')
+    try:
+        changed = [name for name, expected in login_pins().items()
+                   if digest(read(SPLASH / name) or b'') != expected]
+    except (Error, OSError):
+        changed = []  # login_issues reports it.
+    if changed:
+        account = (read(RECOVERY_ACCOUNT) or b'').split(b'\n', 1)[0].decode('utf-8', 'replace')
+        warnings.append(f'Omarchy\'s login screen changed since the companion\'s copy was made '
+                        f'({", ".join(changed)}), so the login screen is Omarchy\'s own for '
+                        f'{account or "the first account"}: PIN sign-in only, no MFA, PIN '
+                        'enrolment or other accounts. Update omarchy-himmelblau')
+    return warnings
+
+
+def reload_units():
+    """systemd reads the drop-in only after a reload (or at boot). The change is committed
+    already, so a failure is reported, not undone."""
+    try:
+        run(['/usr/bin/systemctl', 'daemon-reload'], timeout=90)
+    except (OSError, subprocess.SubprocessError):
+        print('systemctl daemon-reload failed: run it, or reboot, so greetd reads the change.')
+
+
+def nss_issues():
+    """Whether NSS asks Himmelblau for accounts; without it no Entra account resolves."""
+    sources = {}
+    for line in (read(NSSWITCH) or b'').decode('utf-8', errors='replace').splitlines():
+        database, colon, rest = line.split('#', 1)[0].partition(':')
+        if colon:
+            sources[database.strip()] = rest.split()
+    missing = [name for name in NSS_DATABASES if 'himmelblau' not in sources.get(name, [])]
+    if not missing:
+        return []
+    return [f'{NSSWITCH} has no himmelblau source for {", ".join(missing)}, so Entra accounts '
+            'cannot sign in. An omarchy-settings install or upgrade replaces it with Omarchy\'s '
+            'own: add himmelblau after systemd on its passwd, group and shadow lines, then run '
+            'doctor']
+
+
+def service_issues():
+    """Whether Himmelblau's daemons start at boot. Only their own enablement starts them:
+    greetd waits for himmelblaud when it is starting but doesn't pull it in."""
+    try:
+        result = run(['/usr/bin/systemctl', 'is-enabled', *SERVICES], check=False, text=True,
+                     timeout=10)
+        states = result.stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        states = []
+    if len(states) != len(SERVICES):
+        return ['Could not ask systemd whether himmelblaud and himmelblaud-tasks are enabled']
+    off = [f'{name} is {state}' for name, state in zip(SERVICES, states) if state != 'enabled']
+    if not off:
+        return []
+    return [f'{", ".join(off)}, so Entra accounts cannot sign in after a reboot. Enable them '
+            'with: sudo systemctl enable --now himmelblaud himmelblaud-tasks']
 
 
 def require_complete_configuration(domain, user, apply_policy=False):
     current = read(CONFIG)
     if managed_config(current, domain, user, apply_policy) != current:
         raise Error(f'{CONFIG} is missing managed keys')
-
-
-def native_payload_contract():
-    safe(NATIVE_PAYLOAD)
-    check_state_ancestors(NATIVE_PAYLOAD)
-    metadata = NATIVE_PAYLOAD.stat()
-    if (metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) != 0o644
-            or metadata.st_size > 1024 * 1024):
-        raise Error('Unsafe independent native payload manifest')
-    no_extended_acl(NATIVE_PAYLOAD)
-    payload = json.loads(read(NATIVE_PAYLOAD))
-    if not isinstance(payload, dict):
-        raise Error('Invalid native payload payload')
-    # A release pin names its published artifact. A local (AUR) build has none:
-    # tools/pin-installed-native.py marks it "build": "local" with a null hash.
-    artifact = payload.get('artifact_sha256')
-    if 'build' in payload:
-        artifact_ok = payload['build'] == 'local' and artifact is None
-    else:
-        artifact_ok = isinstance(artifact, str) and re.fullmatch(r'[0-9a-f]{64}', artifact)
-    if (payload.get('package') != 'sddm-himmelblau' or payload.get('version') != NATIVE_VERSION
-            or not artifact_ok
-            or not isinstance(payload.get('source_commit'), str)
-            or not re.fullmatch(r'[0-9a-f]{40}', payload['source_commit'])):
-        raise Error('Unsupported independent native payload provenance')
-    files = payload.get('files')
-    if not isinstance(files, dict) or not {str(path) for path in NATIVE_EXECUTABLES}.issubset(files):
-        raise Error('Incomplete native authentication executable manifest')
-    component_files = set()
-    for directory in NATIVE_COMPONENTS:
-        safe(directory / '.guard')
-        if (not directory.is_dir() or directory.stat().st_uid != os.geteuid()
-                or stat.S_IMODE(directory.stat().st_mode) != 0o755):
-            raise Error('Unsafe or missing native QML component directory')
-        names = set()
-        for path in directory.rglob('*'):
-            safe(path / '.guard' if path.is_dir() else path)
-            if path.is_dir():
-                if path.stat().st_uid != os.geteuid() or path.stat().st_mode & 0o022:
-                    raise Error('Unsafe native component directory')
-            else:
-                names.add(str(path.relative_to(directory)))
-                component_files.add(str(path))
-        if 'qmldir' not in names or not any(name.endswith('.qml') for name in names):
-            raise Error('Native component tree lacks qmldir or QML payload')
-    if set(files) != {str(path) for path in NATIVE_EXECUTABLES} | component_files:
-        raise Error('Native component manifest differs from complete installed file set')
-    for name, expected in files.items():
-        path = Path(name)
-        in_components = any(path.is_relative_to(parent) for parent in NATIVE_COMPONENTS)
-        if (not path.is_absolute() or '..' in path.parts
-                or (path not in NATIVE_EXECUTABLES and not in_components)):
-            raise Error('Unexpected native payload path')
-        if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected):
-            raise Error('Invalid native payload hash')
-        safe(path)
-        check_state_ancestors(path)
-        no_extended_acl(path)
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(descriptor, 'rb') as source:
-            metadata = os.fstat(source.fileno())
-            mode = stat.S_IMODE(metadata.st_mode)
-            if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.geteuid()
-                    or mode & 0o022 or (path in NATIVE_EXECUTABLES and mode != 0o755)):
-                raise Error('Unsafe native authentication payload metadata')
-            actual = hashlib.file_digest(source, 'sha256').hexdigest()
-        if actual != expected:
-            raise Error('Native authentication payload differs from companion release pin')
-
-
-def autologin_sources():
-    """SDDM configuration files that set a non-empty [Autologin] User=.
-
-    Mirrors SDDM 0.21's ConfigReader: every regular file in each configuration
-    directory, then /etc/sddm.conf; each line is cut at its first '#' and trimmed; a
-    line containing '=' is an assignment, otherwise '[name]' starts a section. Any file
-    setting a user counts, whatever later files say, so the check never depends on
-    SDDM's file ordering."""
-    files = []
-    for directory in SDDM_CONF_DIRS:
-        if directory.is_dir():
-            files += sorted(path for path in directory.iterdir()
-                            if path.is_file() or path.is_symlink())
-    found = []
-    for path in files + [SDDM_CONF]:
-        data = read(path)  # A symlinked configuration file is refused, not skipped.
-        if data is None:
-            continue
-        section = 'General'
-        for line in data.decode('utf-8', errors='replace').splitlines():
-            line = line.strip().split('#', 1)[0].strip()
-            if '=' in line:
-                name, value = (part.strip() for part in line.split('=', 1))
-                if section == 'Autologin' and name == 'User' and value:
-                    found.append(path)
-                    break
-            elif line.startswith('[') and line.endswith(']'):
-                section = line[1:-1]
-    return found
-
-
-def require_no_autologin():
-    # Autologin skips the sign-in screen (bypassing the Entra user) and leaves the
-    # session's lock screen without a faillock tally, so it is unsupported.
-    sources = autologin_sources()
-    if sources:
-        raise Error('SDDM autologin is configured in ' + ', '.join(map(str, sources))
-                    + '; it is unsupported. Remove its [Autologin] User= line, then retry')
-
-
-def native_sddm_contract():
-    # Companion-owned release pin is independent of the native package metadata.
-    native_payload_contract()
-    # This verifies installed artifacts, never the running daemon.
-    try:
-        result = run(['/usr/bin/pacman', '-Q', 'sddm-himmelblau'], text=True)
-    except (OSError, subprocess.SubprocessError):
-        raise Error(f'sddm-himmelblau {NATIVE_VERSION} is not installed') from None
-    if result.stdout.strip() != f'sddm-himmelblau {NATIVE_VERSION}':
-        raise Error('Unsupported native SDDM package version')
-    if read(SDDM_PIN_PAM) != SDDM_PIN_PAM_CONTENT:
-        raise Error(f'Native SDDM PIN service is missing or changed: {SDDM_PIN_PAM}')
-    metadata = SDDM_PIN_PAM.stat()
-    if metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) != 0o644:
-        raise Error('Unsafe native SDDM PIN service ownership/mode')
 
 
 def verify_root(state):
@@ -1250,7 +1161,10 @@ def verify_root(state):
 
 
 def root_issues(state, *, in_transaction=False):
-    issues = []
+    # Each check reports on its own: a lost NSS source also fails the identity checks.
+    issues = nss_issues() + service_issues() + login_issues()
+    if not in_transaction:  # systemd sees a changed drop-in only after the reload, after commit.
+        issues.extend(greetd_issues())
     try:
         check_state_directory(allow_journal=in_transaction)
         check_identity(state)
@@ -1258,11 +1172,6 @@ def root_issues(state, *, in_transaction=False):
         configuration_scope(state['domain'], state['user'], state['apply_policy'])
         require_complete_configuration(state['domain'], state['user'], state['apply_policy'])
         stock_pam()
-        native_sddm_contract()
-        require_no_autologin()
-        supported_source_hash('sddm-conversation', read(THEME / 'Main.qml') or b'')
-        if digest(read(COPY_THEME / 'Main.qml') or b'') != manifest('sddm-conversation')['after']:
-            raise Error('SDDM conversation theme needs explicit root repair')
     except Error as error:
         issues.append(str(error))
     for entry in state['files']:
@@ -1272,12 +1181,6 @@ def root_issues(state, *, in_transaction=False):
                 or stat.S_IMODE(path.stat().st_mode) != entry['mode']
                 or (path.stat().st_uid, path.stat().st_gid) != owner()):
             issues.append(f'Managed file drift: {entry["path"]}')
-    try:
-        for directory in checked_theme_directories(state['files']):
-            if stat.S_IMODE(directory.stat().st_mode) != 0o755:
-                issues.append(f'Companion theme directory must be 0755: {directory}')
-    except Error as error:
-        issues.append(str(error))
     issues.extend(pambase_issues(state))
     if read(PIN_PAM) != PIN_PAM_CONTENT:
         issues.append('PIN replacement PAM service missing/drifted; explicit repair required')
@@ -1300,6 +1203,8 @@ def doctor():
     issues = root_issues(state)
     if issues:
         raise Error('\n'.join(issues))
+    for warning in login_warnings():
+        print(f'Warning: {warning}')
     print('Managed root files and upstream sources match.')
 
 
@@ -1309,18 +1214,12 @@ def repair():
     version; also move system-auth to a supported pambase upgrade."""
     state = load_state()
     seen = snapshot(root_targets(state))
-    native_sddm_contract()
     principal = saved_identity(state)
     recovery_parent()
     check_admin_identity(state)
     configuration_scope(state['domain'], state['user'], state['apply_policy'])
     require_complete_configuration(state['domain'], state['user'], state['apply_policy'])
     desired_pam = patch_source('lock-pam', stock_pam())
-    theme = patch_source('sddm-conversation', read(THEME / 'Main.qml') or b'')
-    theme_path = COPY_THEME / 'Main.qml'
-    theme_entry = next((entry for entry in state['files'] if Path(entry['path']) == theme_path), None)
-    if theme_entry is None or theme_entry['after'] != digest(theme):
-        raise Error('Unsupported managed SDDM theme state')
     installed = installed_pambase()
     if installed != state['pambase']:
         # Accept a pambase upgrade only as the installed release's exact pristine files.
@@ -1370,17 +1269,16 @@ def repair():
             continue
         if data is not None and digest(data) == entry['after']:
             continue
-        if path == PIN_PAM and data is None and entry['after'] == digest(PIN_PAM_CONTENT):
-            repairs.append((path, PIN_PAM_CONTENT, entry['mode'], *owner()))
+        if path in generated() and data is None and entry['after'] == digest(generated()[path]):
+            repairs.append((path, generated()[path], entry['mode'], *owner()))
             continue
         if path == PAM and (data is None or digest(data) == manifest('lock-pam')['before']):
             if digest(desired_pam) == entry['after']:
                 repairs.append((path, desired_pam, entry['mode'], *owner()))
                 continue
         raise Error(f'Repair refuses unsupported managed drift: {path}')
-    patch_source('lock-conversation', read(LOCK) or b'')
-    patch_source('lock-view', read(LOCK.parent / 'LockView.qml') or b'')
-    directories = checked_theme_directories(state['files'])
+    supported_source_hash('lock-conversation', read(LOCK) or b'')
+    supported_source_hash('lock-view', read(LOCK.parent / 'LockView.qml') or b'')
     if upgrade:
         system_auth_entry(state).update(restore=record['data'], restore_mode=record['mode'],
                                         restore_uid=record['uid'], restore_gid=record['gid'])
@@ -1389,8 +1287,8 @@ def repair():
                              'pambase': installed}]
         if read(pacnew(SYSTEM_AUTH)) is not None:
             repairs.append((pacnew(SYSTEM_AUTH), None, 0, 0, 0))
-    transact('repair', state, repairs, [(directory, 0o755) for directory in directories],
-             verify=verify_root, expected=seen)
+    transact('repair', state, repairs, verify=verify_root, expected=seen)
+    reload_units()
     print('Root repair complete.')
 
 
@@ -1405,10 +1303,10 @@ def upgrade():
     what this release would write. Restore targets are kept, so rollback still restores
     what setup found.
 
-    It runs from a live desktop unless it would replace the lock PAM service: the greeter
-    reads the theme copy only when it starts, but a running locker uses the lock service
-    on its next authentication, and root cannot tell which plugin code a running shell has
-    loaded. Then, like rollback, it needs every graphical session ended."""
+    It runs from a live desktop unless it would replace the lock PAM service: a running
+    locker uses the lock service on its next authentication, and root cannot tell which
+    plugin code a running shell has loaded. Then, like rollback, it needs every graphical
+    session ended."""
     state = load_state(any_version=True)
     if state['version'] == VERSION:
         doctor()
@@ -1420,8 +1318,6 @@ def upgrade():
         raise Error(f'State was written by companion {state["version"]}; upgrade accepts '
                     f'{accepted}. Run rollback, then setup')
     seen = snapshot(root_targets(state))
-    native_sddm_contract()
-    require_no_autologin()
     principal = check_identity(state)
     check_admin_identity(state)
     configuration_scope(state['domain'], state['user'], state['apply_policy'])
@@ -1431,16 +1327,13 @@ def upgrade():
         # repair cannot run on another version's state: nothing here may be fixed in place.
         raise Error('\n'.join([*issues, f'Upgrade needs the {state["version"]} setup '
                                           'unchanged; run rollback, then setup']))
-    patch_source('lock-conversation', read(LOCK) or b'')
-    patch_source('lock-view', read(LOCK.parent / 'LockView.qml') or b'')
+    supported_source_hash('lock-conversation', read(LOCK) or b'')
+    supported_source_hash('lock-view', read(LOCK.parent / 'LockView.qml') or b'')
     auth = system_auth_entry(state)
     # Outputs that may change between releases, and what this release writes for each.
-    pinned = {COPY_THEME / 'Main.qml': ('sddm-conversation',
-                                        patch_source('sddm-conversation', read(THEME / 'Main.qml') or b'')),
-              PAM: ('lock-pam', patch_source('lock-pam', stock_pam()))}
+    pinned = {PAM: ('lock-pam', patch_source('lock-pam', stock_pam()))}
     # Outputs that must not: the same inputs give the same bytes in both releases.
-    fixed = {RECOVERY_ACCOUNT: identity_file(principal), PIN_PAM: PIN_PAM_CONTENT,
-             OVERRIDE: OVERRIDE_CONTENT,
+    fixed = {RECOVERY_ACCOUNT: identity_file(principal), **generated(),
              SYSTEM_AUTH: patched_system_auth(pambase_release(state['pambase']), auth['restore_kind'],
                                               base64.b64decode(auth['restore']))}
     if state['admin']:
@@ -1466,12 +1359,8 @@ def upgrade():
         elif path in fixed:
             if digest(fixed[path]) != entry['after']:
                 raise Error(f'Upgrade cannot change {path}; run rollback, then setup')
-        elif path != CONFIG and not path.is_relative_to(COPY_THEME):
+        elif path != CONFIG:
             raise Error(f'Upgrade refuses unknown managed file: {path}')
-    for directory in checked_theme_directories(state['files']):
-        if stat.S_IMODE(directory.stat().st_mode) != 0o755:
-            raise Error(f'Companion theme directory must be 0755: {directory}; '
-                        'run rollback, then setup')
     if any(path == PAM for path, *_ in writes):
         try:
             require_no_live_locker()
@@ -1482,12 +1371,10 @@ def upgrade():
     transact('upgrade', state, writes, verify=verify_root, expected=seen)
     print(f'Root setup upgraded from companion {old_version} to {VERSION}. Update the lock '
           'plugin if omarchy-himmelblau status asks for it.')
-    if native_changed_since_boot():
-        print('sddm-himmelblau changed since boot: reboot (don\'t just log out) to start it.')
 
 
 def upgrade_notice():
-    """Run by pacman after either package changes: say what step, if any, is left.
+    """Run by pacman after the companion package changes: say what step, if any, is left.
     Read-only, takes no lock, and never fails the transaction."""
     def say(message):
         print(f'omarchy-himmelblau: {message}')
@@ -1505,8 +1392,6 @@ def upgrade_notice():
         elif version != VERSION:
             say(f'the work sign-in setup is from {version}, which this companion cannot upgrade. '
                 'Run sudo omarchy-himmelblau rollback, then setup')
-        elif native_changed_since_boot():
-            say('sddm-himmelblau changed: reboot (not just log out) to start it')
     except Exception as error:  # A notice must never fail the package transaction.
         say(f'could not check the setup ({error}); run sudo omarchy-himmelblau doctor')
 
@@ -1520,23 +1405,6 @@ def check_plugin(directory):
     if release != VERSION:
         raise Error(f'{directory} is plugin release {release or "unknown"}, not {VERSION}')
     print(f'{directory} is the {VERSION} plugin release.')
-
-
-def boot_time():
-    for line in Path('/proc/stat').read_text().splitlines():
-        if line.startswith('btime '):
-            return int(line.split()[1])
-    raise Error('Unknown boot time')
-
-
-def native_changed_since_boot():
-    """Whether an installed native SDDM file was replaced after this boot, so the running
-    display manager is older than the greeter it would start next. Any user may ask."""
-    boot = boot_time()
-    paths = [*NATIVE_EXECUTABLES, *(path for directory in NATIVE_COMPONENTS if directory.is_dir()
-                                    for path in directory.rglob('*'))]
-    return any(path.lstat().st_ctime >= boot for path in paths if path.exists())
-
 
 
 # Transactions. Every root change (setup, policy, repair, rollback) runs through
@@ -1564,39 +1432,11 @@ def file_record(path):
             'uid': metadata.st_uid, 'gid': metadata.st_gid}
 
 
-def directory_record(path):
-    safe(path / '.guard')
-    if not path.exists():
-        return None
-    if not path.is_dir():
-        raise Error(f'Expected directory: {path}')
-    metadata = path.stat()
-    return {'mode': stat.S_IMODE(metadata.st_mode), 'uid': metadata.st_uid, 'gid': metadata.st_gid}
-
-
-def make_directory(path, mode):
-    # Clear the umask so the directory is created with its exact mode: no crash window
-    # leaves one that matches neither its journalled before nor after value.
-    safe(path / '.guard')
-    previous = os.umask(0)
-    try:
-        path.mkdir(mode=mode)
-    finally:
-        os.umask(previous)
-    fsync_directory(path.parent)
-    no_extended_acl(path)
-
-
-def depth(entry):
-    return len(Path(entry['path']).parts)
-
-
-def transact(operation, state, files, directories=(), verify=None, expected=None):
+def transact(operation, state, files, verify=None, expected=None):
     """Apply one journalled root change.
 
-    files: (path, data or None to delete, mode, uid, gid), applied in order.
-    directories: (path, mode or None to remove); created and chmodded before the
-    files, removed (deepest first, must be empty) after them.
+    files: (path, data or None to delete, mode, uid, gid), applied in order. Each file's
+    directory must already exist (except the companion's own state directory).
     state: the new state, or None to delete the state file.
     verify: called after the commit; an exception undoes the whole operation.
     expected: snapshot() taken before the operation's checks; any change since is refused.
@@ -1614,11 +1454,9 @@ def transact(operation, state, files, directories=(), verify=None, expected=None
             raise Error(f'{path} changed while {operation} was checking it; nothing was '
                         f'written: review it, then run {operation} again')
     refuse_acl_loss([STATE, *(path for path, *_ in files)])
-    refuse_directory_acl([path for path, _ in directories])
     # Whatever this change or its undo may create (each file is rewritten or recreated on
-    # undo, each directory recreated) must not inherit a default ACL.
-    refuse_inherited_acl([STATE, journal_path(), *(path for path, *_ in files),
-                          *(path for path, _ in directories)])
+    # undo) must not inherit a default ACL.
+    refuse_inherited_acl([STATE, journal_path(), *(path for path, *_ in files)])
     journal = {
         'journal': JOURNAL_FORMAT, 'operation': operation,
         'state_before': b64(old_state),
@@ -1627,29 +1465,14 @@ def transact(operation, state, files, directories=(), verify=None, expected=None
                    'after': None if data is None else
                    {'sha256': digest(data), 'mode': mode, 'uid': file_uid, 'gid': file_gid}}
                   for path, data, mode, file_uid, file_gid in files],
-        'directories': [{'path': str(path), 'before': directory_record(path),
-                         'after': None if mode is None else {'mode': mode, 'uid': uid, 'gid': gid}}
-                        for path, mode in directories],
     }
     create_exclusive(journal_path(), (json.dumps(journal, indent=2) + '\n').encode(), 0o600)
     try:
-        for entry in sorted(journal['directories'], key=depth):
-            if entry['after'] is None:
-                continue
-            path = Path(entry['path'])
-            if entry['before'] is None:
-                make_directory(path, entry['after']['mode'])
-            os.chown(path, entry['after']['uid'], entry['after']['gid'])
-            path.chmod(entry['after']['mode'])
-            fsync_directory(path)
         for path, data, mode, file_uid, file_gid in files:
             if data is None:
                 unlink_durable(path, missing_ok=True)
             else:
                 atomic(path, data, mode, file_uid, file_gid)
-        for entry in sorted(journal['directories'], key=depth, reverse=True):
-            if entry['after'] is None and Path(entry['path']).exists():
-                rmdir_durable(Path(entry['path']))
         if new_state is not None:
             save_state(state)
         else:
@@ -1678,14 +1501,6 @@ def matches_file(current, before, after):
             == (after['mode'], after['uid'], after['gid']))
 
 
-def matches_directory(current, before, after):
-    # Owner and mode are two system calls, so each field may independently be at its
-    # before or after value; any other value, or an unexpected absence, is drift.
-    if current is None or before is None or after is None:
-        return current == before or current == after
-    return all(current[key] in (before[key], after[key]) for key in ('mode', 'uid', 'gid'))
-
-
 def restore_journal(journal):
     """Put every journalled target back to its before value, after checking that each
     one is exactly at its before or after value. Never rolls forward."""
@@ -1697,37 +1512,18 @@ def restore_journal(journal):
             or (current_state is None and journal['state_after'] is None)
             or (current_state is not None and digest(current_state) == journal['state_after'])):
         raise Error('Recovery refuses unknown state drift')
-    for entry in journal['directories']:
-        if not matches_directory(directory_record(Path(entry['path'])), entry['before'], entry['after']):
-            raise Error(f'Recovery refuses directory drift: {entry["path"]}')
     for entry in journal['files']:
         if not matches_file(file_record(Path(entry['path'])), entry['before'], entry['after']):
             raise Error(f'Recovery refuses unknown target drift: {entry["path"]}')
     refuse_acl_loss([STATE, *(Path(entry['path']) for entry in journal['files'])])
-    refuse_directory_acl([Path(entry['path']) for entry in journal['directories']])
     refuse_inherited_acl([STATE, *(Path(entry['path']) for entry in journal['files']
-                                   if entry['before'] is not None),
-                          *(Path(entry['path']) for entry in journal['directories']
-                            if entry['before'] is not None)])
-    for entry in sorted(journal['directories'], key=depth):
-        before, path = entry['before'], Path(entry['path'])
-        if before is None:
-            continue
-        if not path.exists():
-            make_directory(path, before['mode'])
-        os.chown(path, before['uid'], before['gid'])
-        path.chmod(before['mode'])
-        fsync_directory(path)
+                                   if entry['before'] is not None)])
     for entry in reversed(journal['files']):
         before, path = entry['before'], Path(entry['path'])
         if before is None:
             unlink_durable(path, missing_ok=True)
         else:
             atomic(path, base64.b64decode(before['data']), before['mode'], before['uid'], before['gid'])
-    for entry in sorted(journal['directories'], key=depth, reverse=True):
-        path = Path(entry['path'])
-        if entry['before'] is None and path.exists():
-            rmdir_durable(path)
     if before_state is None:
         unlink_durable(STATE, missing_ok=True)
     else:
@@ -1744,20 +1540,13 @@ def valid_journal(journal):
                      and type(before.get('data')) is str)
                 and (after is None or metadata(after, 'mode', 'uid', 'gid')
                      and type(after.get('sha256')) is str))
-    def valid_directory(entry):
-        before, after = entry.get('before'), entry.get('after')
-        return (isinstance(entry, dict) and type(entry.get('path')) is str
-                and Path(entry['path']).is_relative_to(COPY_THEME)
-                and (before is None or metadata(before, 'mode', 'uid', 'gid'))
-                and (after is None or metadata(after, 'mode', 'uid', 'gid')))
     return (isinstance(journal, dict) and journal.get('journal') == JOURNAL_FORMAT
             and journal.get('operation') in OPERATION_LABELS
             and (journal.get('state_before') is None or type(journal['state_before']) is str)
             and (journal.get('state_after') is None or type(journal['state_after']) is str)
             and isinstance(journal.get('files'), list)
             and all(valid_file(entry) for entry in journal['files'])
-            and isinstance(journal.get('directories'), list)
-            and all(valid_directory(entry) for entry in journal['directories']))
+            and set(journal) == {'journal', 'operation', 'state_before', 'state_after', 'files'})
 
 
 @exclusive
@@ -1778,6 +1567,7 @@ def recover(recovery_only=False):
     require_no_live_locker(recovery_only)
     restore_journal(journal)
     unlink_durable(path)
+    reload_units()
     print('Interrupted transaction restored.')
 
 
@@ -1808,8 +1598,9 @@ def require_no_live_locker(recovery_only=False):
                 greeters.add(int(uid))
             elif properties['Type'] in ('x11', 'wayland'):
                 raise Error('A graphical session remains active')
-        # Omarchy's SDDM runs its greeter on Hyprland as the greeter user: that compositor
-        # is the login screen, not a session or locker. Any other owner refuses.
+        # Omarchy's login screen runs Hyprland and Quickshell as greetd's greeter user, in
+        # a greeter-class session: that is the login screen, not a session or locker. Any
+        # other owner refuses.
         processes = run(['/usr/bin/pgrep', '-x', 'quickshell|qs|Hyprland'], check=False,
                         text=True, timeout=5)
         if processes.returncode == 0:
@@ -1836,13 +1627,6 @@ def rollback(recovery_only=False):
     seen = snapshot(root_targets(state))
     require_no_live_locker(recovery_only)
     # Validate every target first: never partly restore over unrecognized edits.
-    directories = [path for path in theme_directories(state['files']) if path.exists()]
-    if COPY_THEME.is_dir():
-        expected = {entry['path'] for entry in state['files']}
-        for path in COPY_THEME.rglob('*'):
-            if (path.is_symlink() or (path.is_dir() and path not in directories)
-                    or (not path.is_dir() and str(path) not in expected)):
-                raise Error('Unexpected companion theme entry; refusing rollback')
     # While pambase is unchanged, everything rollback needs is in the root-owned state;
     # the running package's supported list is consulted only after an upgrade.
     installed = installed_pambase()
@@ -1884,9 +1668,10 @@ def rollback(recovery_only=False):
               None if entry['restore'] is None else base64.b64decode(entry['restore']),
               entry['restore_mode'], entry['restore_uid'], entry['restore_gid'])
              for entry in reversed(state['files'])]
-    transact('rollback', None, files + extra, [(path, None) for path in directories],
-             expected=seen)
-    print('Root managed files restored; Entra sign-in no longer works on this machine.')
+    transact('rollback', None, files + extra, expected=seen)
+    reload_units()
+    print('Root managed files restored; Entra sign-in no longer works on this machine. greetd '
+          'reads Omarchy\'s config.toml again from the next boot.')
 
 
 def refuse_acl_loss(paths):
@@ -1894,14 +1679,6 @@ def refuse_acl_loss(paths):
     an ACL would drop it silently, and recover could not put it back."""
     for path in paths:
         if read(path) is not None:
-            no_extended_acl(path)
-
-
-def refuse_directory_acl(paths):
-    """A directory record holds owner and mode only: never chmod or remove a directory
-    that carries an ACL."""
-    for path in paths:
-        if path.is_dir():
             no_extended_acl(path)
 
 
@@ -2090,8 +1867,6 @@ def main(argv=None):
     for command in ('doctor', 'status', 'repair', 'plugin-status', 'locker-preflight'):
         sub.add_parser(command)
     sub.add_parser('upgrade', help='move an older release\'s setup to this release (root)')
-    sub.add_parser('reboot-required',
-                   help='exit 0 when sddm-himmelblau changed since boot (any user)')
     sub.add_parser('upgrade-notice', help='print the step a package change left (root, pacman hook)')
     check_parser = sub.add_parser('check-plugin',
                                   help='exit 0 when a directory holds this release\'s plugin (user)')
@@ -2119,10 +1894,6 @@ def main(argv=None):
     elif args.command == 'check-plugin':
         user_required()
         check_plugin(args.directory)
-    elif args.command == 'reboot-required':
-        if not native_changed_since_boot():
-            sys.exit(1)
-        print('sddm-himmelblau changed since boot: reboot to start it')
     else:
         root_required()
         if args.command == 'doctor':

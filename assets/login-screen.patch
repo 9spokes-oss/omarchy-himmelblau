@@ -1,0 +1,301 @@
+diff --git a/greeter b/greeter
+index 91c518788..338874a27 100755
+--- a/greeter
++++ b/greeter
+@@ -1,10 +1,14 @@
+ #!/bin/bash
+ # The login screen, as greetd runs it for the greeter user (see
+ # omarchy-system-login): Hyprland, running the Quickshell greeter
+-# (ui/greeter.qml) for the user named in $1, and exiting with it.
++# (ui/greeter.qml) for the user named in $1, or asking for one with
++# --ask-user, and exiting with it.
+ 
+ user=${1:-}
+-if [[ -z $user ]] || ! getent passwd "$user" >/dev/null; then
++if [[ $user == "--ask-user" ]]; then
++  # greeter.qml asks for the user when none is named.
++  user=""
++elif [[ -z $user ]] || ! getent passwd "$user" >/dev/null; then
+   # None named, as after a factory reset before setup creates one, or one
+   # whose account is gone since: the first person's account.
+   user=$(getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|false)$/ { print $1; exit }')
+diff --git a/ui/Splash.qml b/ui/Splash.qml
+index 567f63b8d..a8014925c 100644
+--- a/ui/Splash.qml
++++ b/ui/Splash.qml
+@@ -10,8 +10,9 @@ import Quickshell.Wayland
+ // the layout it is typed in. The boot splash (shell.qml) and the login screen
+ // (greeter.qml) both draw it, each as its `shell`, which all its screens share:
+ // `phase`, `progress`, `colors`, `password` (Password.qml), `layouts`
+-// (Layouts.qml), `submit()`, `dismiss()` and `showPointer()`, and the boot
+-// splash's `message` too.
++// (Layouts.qml), `submit()`, `dismiss()` and `showPointer()`, and optionally
++// `message` and `messageIsError` (under the field), `prompt` (in the empty
++// field) and `echo` (what's typed shows, with no eye).
+ PanelWindow {
+   id: window
+ 
+@@ -19,6 +20,9 @@ PanelWindow {
+   readonly property var colors: shell.colors
+   readonly property Password password: shell.password
+   readonly property Layouts layouts: shell.layouts
++  // A prompt answered in the clear, such as a user name: no dots and no eye.
++  readonly property bool echo: shell.echo ?? false
++  readonly property bool shown: password.revealed || echo
+ 
+   anchors {
+     top: true
+@@ -117,6 +121,7 @@ PanelWindow {
+       // The field's own shade, over which it is drawn.
+       cutout: Qt.tint(window.colors.background, Qt.rgba(0, 0, 0, 0.05))
+       crossed: !window.password.revealed
++      visible: !window.echo
+ 
+       MouseArea {
+         anchors.fill: parent
+@@ -132,7 +137,7 @@ PanelWindow {
+       width: field.contentEnd - x
+       height: parent.height
+       clip: true
+-      visible: window.password.revealed
++      visible: window.shown
+ 
+       Text {
+         id: shown
+@@ -146,10 +151,24 @@ PanelWindow {
+       }
+     }
+ 
++    // The prompt, until something is typed.
++    Text {
++      x: 18
++      width: field.contentEnd - x
++      anchors.verticalCenter: parent.verticalCenter
++      visible: window.password.text === ""
++      text: window.shell.prompt ?? ""
++      textFormat: Text.PlainText
++      elide: Text.ElideRight
++      font.family: mono.name
++      font.pixelSize: 16
++      color: Qt.alpha(window.colors.foreground, 0.5)
++    }
++
+     Repeater {
+       // As many as fit, the first ending 27px in (none while the field is
+       // still being laid out).
+-      model: window.password.revealed ? 0 : Math.max(0, Math.min(Math.floor((field.contentEnd - 27) / 12) + 1, [...window.password.text].length))
++      model: window.shown ? 0 : Math.max(0, Math.min(Math.floor((field.contentEnd - 27) / 12) + 1, [...window.password.text].length))
+ 
+       Rectangle {
+         required property int index
+@@ -238,17 +257,21 @@ PanelWindow {
+     }
+   }
+ 
+-  // A boot hook's message, under the field or the bar.
++  // A boot hook's message, or what PAM said at the login screen, under the
++  // field or the bar.
+   Text {
+     x: (parent.width - width) / 2
+     y: field.y + field.height + 24
+-    width: Math.min(implicitWidth, parent.width - 80)
++    width: Math.min(implicitWidth, parent.width - 80, 640)
+     text: window.shell.message ?? ""
+     textFormat: Text.PlainText
++    wrapMode: Text.Wrap
++    maximumLineCount: 6
+     elide: Text.ElideRight
++    horizontalAlignment: Text.AlignHCenter
+     font.family: mono.name
+     font.pixelSize: 16
+-    color: window.colors.foreground
++    color: window.shell.messageIsError ? window.colors.error : window.colors.foreground
+   }
+ 
+   // Keys arrive through an invisible TextInput rather than a plain Item
+diff --git a/ui/greeter.qml b/ui/greeter.qml
+index d01c9ab73..098a824be 100644
+--- a/ui/greeter.qml
++++ b/ui/greeter.qml
+@@ -6,12 +6,20 @@ import Quickshell.Services.Greetd
+ // The login screen. greetd runs it as the greeter user under Hyprland
+ // (default/splash/greeter) on the boot splash's own window: the logo and the
+ // password field, for the one user greetd's configuration names
+-// (omarchy-system-login writes it). greetd checks the password through PAM and
+-// starts that user's session.
++// (omarchy-system-login writes it), or for the user typed into the field first
++// when none is named (omarchy-system-login --ask-user). greetd checks the
++// password through PAM and starts that user's session.
++//
++// PAM can ask more than the password: a one-time code, a PIN, a second
++// factor. Whatever it asks after the password is asked in the field in turn,
++// in the clear when PAM says so, and what it says without asking (touch your
++// key, the number to match on your phone, why it refused) shows under the
++// field while it waits. Escape cancels a sign-in under way.
+ ShellRoot {
+   id: root
+ 
+-  readonly property string user: Quickshell.env("OMARCHY_GREETER_USER") ?? ""
++  readonly property string namedUser: Quickshell.env("OMARCHY_GREETER_USER") ?? ""
++  property string user: namedUser
+   // default/splash/login-session, which autologin starts too.
+   readonly property var session: ["/usr/share/omarchy/default/splash/login-session"]
+ 
+@@ -24,6 +32,16 @@ ShellRoot {
+   property real progress: 0
+   property string pending: ""
+ 
++  // What the field asks for: the user's name, when none is named; the
++  // password; or what PAM asked next (prompt). Splash.qml shows the prompt
++  // in the empty field, and what's typed rather than dots for an echo one.
++  property string step: namedUser === "" ? "user" : "password"
++  property string prompt: namedUser === "" ? "Username" : ""
++  property bool echo: namedUser === ""
++  // What PAM said without asking, under the field, until the next attempt.
++  property string message: ""
++  property bool messageIsError: false
++
+   // The layouts default/splash/greeter exported, which Hyprland switches
+   // between on a click or Shift+Tab (Splash.qml).
+   readonly property Layouts layouts: Layouts {
+@@ -43,14 +61,34 @@ ShellRoot {
+ 
+   readonly property var colors: theme.colors
+ 
+-  // There is no console to fall back to here, as there is at boot.
++  // There is no console to fall back to here, as there is at boot. Escape
++  // clears the field, or cancels a sign-in waiting at one of PAM's prompts.
++  // Not while PAM works on an answer: greetd replies to the cancel only once
++  // PAM returns, and Quickshell before 5c4f4c714 ("discard responses to
++  // cancelled sessions") would read the late replies as the next sign-in's.
+   function dismiss() {
+-    password.clear()
++    if (phase === "password" && step === "prompt") {
++      cancel()
++    } else {
++      password.clear()
++    }
+   }
+ 
+   function submit() {
+     if (phase !== "password") return
+-    pending = password.take()
++    const typed = password.take()
++    if (step === "prompt") {
++      phase = "progress"
++      Greetd.respond(typed)
++      return
++    }
++    if (step === "user") {
++      if (typed === "") return
++      user = typed
++    } else {
++      pending = typed
++    }
++    message = ""
+     phase = "progress"
+     fakeProgress.restart()
+     Greetd.createSession(user)
+@@ -67,28 +105,75 @@ ShellRoot {
+     command: ["hyprctl", "eval", "hl.config({ cursor = { invisible = false } })"]
+   }
+ 
+-  function refuse() {
++  // Back to the start: the password for the named user, or the name. What
++  // was typed for a prompt never carries over, where it might show.
++  function restart() {
++    password.take()
++    held.stop()
+     pending = ""
+-    password.failed = true
++    user = namedUser
++    step = namedUser === "" ? "user" : "password"
++    prompt = namedUser === "" ? "Username" : ""
++    echo = namedUser === ""
+     phase = "password"
+     fakeProgress.stop()
+     progress = 0
+   }
+ 
++  function cancel() {
++    if (Greetd.state === GreetdState.Launching || Greetd.state === GreetdState.Launched) return
++    if (Greetd.state !== GreetdState.Inactive) Greetd.cancelSession()
++    message = ""
++    restart()
++  }
++
++  // A failed sign-in keeps what PAM said was wrong, but not what it said
++  // along the way.
++  function refuse() {
++    if (!messageIsError) message = ""
++    restart()
++    password.failed = true
++  }
++
+   Connections {
+     target: Greetd
+ 
+     function onAuthMessage(message, error, responseRequired, echoResponse) {
+-      if (!responseRequired) return
+-      // PAM asks for the password once. Anything it asks after that (a new
+-      // password for an expired one, say) has no answer here.
+-      if (root.pending === "") {
+-        Greetd.cancelSession()
+-        root.refuse()
++      if (!responseRequired) {
++        // While the password typed beforehand waits for PAM's prompt, what
++        // PAM says just before asking ("use your PIN") is about the answer
++        // already typed: it shows only if no prompt follows at once, and
++        // then PAM has gone on to something else (a second factor, setting
++        // up a PIN), so what was typed answers nothing after it.
++        if (root.pending !== "" && !error) {
++          held.message = message
++          held.restart()
++          return
++        }
++        // An error shows at once, and expires what was typed just the same.
++        held.stop()
++        root.pending = ""
++        root.message = message
++        root.messageIsError = error
++        return
++      }
++      // The password typed before the sign-in started answers PAM's first
++      // secret prompt. Anything it asks after that is asked in the field.
++      if (!echoResponse && root.pending !== "") {
++        held.stop()
++        Greetd.respond(root.pending)
++        root.pending = ""
+         return
+       }
+-      Greetd.respond(root.pending)
++      if (held.running) held.triggered()
++      held.stop()
+       root.pending = ""
++      root.step = "prompt"
++      root.prompt = message.trim()
++      root.echo = echoResponse
++      root.phase = "password"
++      fakeProgress.stop()
++      root.progress = 0
+     }
+ 
+     function onReadyToLaunch() {
+@@ -110,6 +195,17 @@ ShellRoot {
+     path: "/var/lib/omarchy/login/colors"
+   }
+ 
++  Timer {
++    id: held
++    property string message: ""
++    interval: 250
++    onTriggered: {
++      root.pending = ""
++      root.message = message
++      root.messageIsError = false
++    }
++  }
++
+   NumberAnimation {
+     id: fakeProgress
+     target: root

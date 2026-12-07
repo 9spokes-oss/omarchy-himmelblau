@@ -141,7 +141,7 @@ class M365PolicyTest(unittest.TestCase):
 
     def test_staged_install_ships_generator_and_unchanged_preset(self):
         checkout = self.root / 'checkout'; checkout.mkdir()
-        for name in ('assets', 'docs', 'LICENSES', 'bin', 'src', 'tools', 'examples', 'hooks'):
+        for name in ('assets', 'docs', 'bin', 'src', 'tools', 'examples', 'hooks', 'login'):
             shutil.copytree(ROOT / name, checkout / name)
         for name in ('Makefile', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'README.md'):
             shutil.copyfile(ROOT / name, checkout / name)
@@ -157,6 +157,18 @@ class M365PolicyTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(script.stat().st_mode), 0o755)
         self.assertEqual(preset.read_bytes(), (ROOT / 'examples/chromium-m365-sso.json').read_bytes())
         self.assertEqual(stat.S_IMODE(preset.stat().st_mode), 0o644)
+        # The login screen copy: its own files, and links to Omarchy's for the rest.
+        login = stage / 'usr/lib/omarchy-himmelblau/login'
+        self.assertEqual(stat.S_IMODE((login / 'greeter').stat().st_mode), 0o755)
+        for name in ('greeter.lua', 'upstream.sha256', 'ui/greeter.qml', 'ui/Splash.qml'):
+            self.assertEqual((login / name).read_bytes(), (ROOT / 'login' / name).read_bytes())
+            self.assertFalse((login / name).is_symlink())
+        linked = sorted(path.name for path in (login / 'ui').iterdir() if path.is_symlink())
+        self.assertEqual(linked, sorted(f'{name}.qml' for name in (
+            'Eye', 'Keyboard', 'Layouts', 'Lock', 'Logo', 'Password', 'SplashColors', 'shell')))
+        self.assertEqual(os.readlink(login / 'ui/Eye.qml'), '/usr/share/omarchy/default/splash/ui/Eye.qml')
+        self.assertTrue((stage / 'etc/systemd/system/greetd.service.d').is_dir())
+        self.assertEqual(list((stage / 'etc/systemd/system/greetd.service.d').iterdir()), [])
         # The upgrade hooks: pacman's notice, and omarchy update's per-user hook and its logic.
         for path, source, mode in (('usr/share/libalpm/hooks/omarchy-himmelblau.hook', 'hooks/omarchy-himmelblau.hook', 0o644),
                                    ('usr/lib/omarchy-himmelblau/post-update', 'hooks/post-update', 0o755),

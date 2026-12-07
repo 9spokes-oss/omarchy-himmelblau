@@ -1,9 +1,15 @@
 """PAM stack harness: the proposed system-auth and lock-screen service, on Arch's real
-libpam and service files, with stub Himmelblau PAM and NSS modules.
+libpam and service files and Omarchy 4.6's greetd services, with stub Himmelblau PAM and
+NSS modules.
+
+greetd signs a user in through omarchy-login (authenticate, account, setcred, session);
+its autologin (initial_session) and its login screen (greetd-greeter, as `greeter`) skip
+authenticate. Both services include greetd's own, which includes system-local-login.
 
 Runs as root inside the image built by run.sh. Accounts:
   alice                local, password alice-pw
   root                 local, password root-pw
+  greeter              local system account greetd runs its login screen as
   carol@example.test   Entra (resolved by the stub NSS module, shadow password "x")
   dave@example.test    Entra, shell not in /etc/shells
   homer                non-local, resolvable, unknown to Himmelblau; a systemd-homed
@@ -23,6 +29,8 @@ CONTROL = Path('/etc/pamstub/control')
 CALLS = Path('/run/pamstub/calls')
 HOMED_CALLS = Path('/run/pamstub/homed-calls')
 ENTRA = 'carol@example.test'
+GREETER = 'greeter'
+LOGIN = 'omarchy-login'
 NOSHELL = 'dave@example.test'
 HOMED = 'homer'
 GHOST = 'ghost'
@@ -33,7 +41,7 @@ FAILURES = ('AUTH_ERR', 'IGNORE', 'USER_UNKNOWN', 'SERVICE_ERR', 'PERM_DENIED',
 # Services and the PAM stages each one defines.
 SERVICES = {
     'login': ('auth', 'account', 'session'),
-    'sddm': ('auth', 'account', 'session'),
+    LOGIN: ('auth', 'account', 'setcred', 'session'),
     'sshd': ('auth', 'account', 'session'),
     'sudo': ('auth', 'account', 'session'),
     'polkit-1': ('auth', 'account', 'session'),
@@ -56,7 +64,7 @@ class Run:
         return [c for c in self.calls if stage is None or c.endswith(' ' + stage)]
 
 
-def drive(service, user, *ops, answers='wrong-pw', uid=None, suid=False):
+def drive(service, user, *ops, answers='wrong-pw', uid=None, suid=False, tty=''):
     CALLS.write_text('')
     HOMED_CALLS.write_text('')
     command = ['/usr/local/bin/pamdrive-suid' if suid else '/usr/local/bin/pamdrive',
@@ -64,7 +72,8 @@ def drive(service, user, *ops, answers='wrong-pw', uid=None, suid=False):
     if uid is not None:
         command = ['setpriv', f'--reuid={uid}', f'--regid={uid}', '--clear-groups'] + command
     out = subprocess.run(command, capture_output=True, text=True, timeout=60,
-                         env={'PATH': '/usr/bin', 'PAMDRIVE_ANSWERS': answers}).stdout
+                         env={'PATH': '/usr/bin', 'PAMDRIVE_ANSWERS': answers,
+                              'PAMDRIVE_TTY': tty}).stdout
     return Run(out)
 
 
@@ -72,7 +81,7 @@ def stub(**stages):
     """stub(carol='auth=SUCCESS account=SUCCESS') style control lines."""
     lines = []
     for key, spec in stages.items():
-        user = {'carol': ENTRA, 'dave': NOSHELL, 'homer': HOMED}[key]
+        user = {'carol': ENTRA, 'dave': NOSHELL, 'homer': HOMED, 'greeter': GREETER}[key]
         for item in spec.split():
             stage, result = item.split('=')
             lines.append(f'{user} {stage} {result}')
@@ -116,7 +125,7 @@ class LocalAccounts(StackTest):
         for service, stages in SERVICES.items():
             for user, password in (('alice', 'alice-pw'), ('root', 'root-pw')):
                 with self.subTest(service=service, user=user):
-                    run = drive(service, user, *stages, answers=password)
+                    run = drive(service, user, *stages, answers=password, tty='tty1')
                     for stage in stages:
                         self.assertEqual(run[stage], 'SUCCESS', run.out)
                     self.assertEqual(run.calls, [])
@@ -165,7 +174,7 @@ class EntraAccounts(StackTest):
 
     def test_account_new_authtok_required_is_passed_to_the_application(self):
         stub(carol='auth=SUCCESS account=NEW_AUTHTOK_REQD')
-        run = drive('sddm', ENTRA, 'auth', 'account')
+        run = drive(LOGIN, ENTRA, 'auth', 'account')
         self.assertEqual(run['account'], 'NEW_AUTHTOK_REQD', run.out)
 
     def test_success_resets_the_failure_tally(self):
@@ -179,7 +188,7 @@ class EntraAccounts(StackTest):
 
     def test_session_failure_does_not_block_the_session(self):
         for result in FAILURES:
-            for service in ('login', 'sddm', 'sshd', 'sudo', 'polkit-1'):
+            for service in ('login', LOGIN, 'sshd', 'sudo', 'polkit-1'):
                 with self.subTest(service=service, result=result):
                     stub(carol=f'auth=SUCCESS account=SUCCESS session={result}')
                     run = drive(service, ENTRA, 'auth', 'account', 'session')
@@ -285,17 +294,17 @@ class LoginChecks(StackTest):
     def test_nologin_refuses_entra_before_himmelblau(self):
         stub(carol=ALL_OK)
         Path('/etc/nologin').write_text('maintenance\n')
-        for service in ('login', 'sddm', 'sshd'):
+        for service in ('login', LOGIN, 'sshd'):
             with self.subTest(service=service):
                 run = drive(service, ENTRA, 'auth')
                 self.assertRefused(run, 'auth')
                 self.assertEqual(run.calls, [])
-                run = drive(service, 'root', 'auth', answers='root-pw')
+                run = drive(service, 'root', 'auth', answers='root-pw', tty='tty1')
                 self.assertEqual(run['auth'], 'SUCCESS', run.out)
 
     def test_shell_check_refuses_entra_that_himmelblau_accepts(self):
         stub(dave=ALL_OK)
-        for service in ('login', 'sddm', 'sshd'):
+        for service in ('login', LOGIN, 'sshd'):
             with self.subTest(service=service):
                 self.assertRefused(drive(service, NOSHELL, 'auth'), 'auth')
 
@@ -335,7 +344,9 @@ class GuardErrors(StackTest):
         for service, stage in cases:
             with self.subTest(service=service, stage=stage):
                 run = drive(service, ENTRA, stage)
-                self.assertRefused(run, stage)
+                # pam_localuser's setcred always succeeds; setcred grants nothing.
+                if stage != 'setcred':
+                    self.assertRefused(run, stage)
                 self.assertEqual(run.calls, [])
 
 
@@ -361,7 +372,7 @@ class AsCallingUser(StackTest):
         for user, uid, password in (('alice', 1000, 'alice-pw'), (ENTRA, 50001, 'x')):
             with self.subTest(user=user):
                 stub(carol='auth=SUCCESS account=SUCCESS session=SUCCESS')
-                login = drive('sddm', user, 'auth', 'account', 'session', answers=password)
+                login = drive(LOGIN, user, 'auth', 'account', 'setcred', 'session', answers=password)
                 self.assertEqual(login['auth'], 'SUCCESS', login.out)
                 self.assertEqual((Path('/run/faillock') / user).stat().st_uid, uid)
                 stub(carol='auth=AUTH_ERR')
@@ -373,11 +384,14 @@ class AsCallingUser(StackTest):
                 self.assertRefused(run, 'auth')
                 self.assertEqual(run.stub('auth'), [])
 
-    def test_stock_autologin_leaves_the_lock_screen_without_lockout(self):
-        # Known gap: SDDM's stock autologin service has no `authsucc`, so no tally
-        # file exists and the lock screen can't record failures for that session.
-        login = drive('sddm-autologin', 'alice', 'auth', 'account', 'session')
-        self.assertEqual(login['auth'], 'SUCCESS', login.out)
+    def test_autologin_leaves_the_lock_screen_without_lockout(self):
+        # Why the companion refuses greetd autologin: initial_session never runs
+        # pam_authenticate, so no `authsucc` creates the tally file and the lock screen
+        # can't record failures for that session (and an Entra user would get no token).
+        login = drive(LOGIN, 'alice', 'account', 'setcred', 'session')
+        self.assertEqual(login['account'], 'SUCCESS', login.out)
+        self.assertEqual(login.prompts, [], login.out)
+        self.assertEqual((login['setcred'], login['session']), ('SUCCESS', 'SUCCESS'), login.out)
         for _ in range(12):
             self.assertRefused(drive(LOCK, 'alice', 'auth', uid=1000), 'auth')
         self.assertEqual(tally('alice'), 0)
@@ -390,9 +404,39 @@ class AsCallingUser(StackTest):
         self.assertEqual((run['auth'], run['account']), ('SUCCESS', 'SUCCESS'), run.out)
 
 
+class GreetdLoginScreen(StackTest):
+    """greetd runs its login screen as `greeter` under greetd-greeter: account, setcred and
+    session, never authenticate. It must never reach Himmelblau, so the login screen
+    still starts when himmelblaud is down (every stub stage fails here)."""
+
+    DOWN = ' '.join(f'{stage}=AUTHINFO_UNAVAIL' for stage in ('auth', 'setcred', 'account', 'session'))
+
+    def test_greeter_session_never_reaches_himmelblau(self):
+        stub(carol=self.DOWN, homer=self.DOWN, greeter=self.DOWN)
+        run = drive('greetd-greeter', GREETER, 'account', 'setcred', 'session')
+        self.assertEqual((run['account'], run['setcred'], run['session']),
+                         ('SUCCESS', 'SUCCESS', 'SUCCESS'), run.out)
+        self.assertEqual(run.calls, [])
+        self.assertEqual(run.prompts, [], run.out)
+
+    def test_local_sign_in_works_while_himmelblau_is_down(self):
+        stub(carol=self.DOWN)
+        run = drive(LOGIN, 'alice', 'auth', 'account', 'setcred', 'session', answers='alice-pw')
+        self.assertEqual([run[op] for op in ('auth', 'account', 'setcred', 'session')], ['SUCCESS'] * 4, run.out)
+        self.assertEqual(run.calls, [])
+
+    def test_entra_sign_in_fails_closed_while_himmelblau_is_down(self):
+        stub(carol=self.DOWN)
+        run = drive(LOGIN, ENTRA, 'auth')
+        self.assertRefused(run, 'auth')
+        self.assertEqual(run.stub('auth'), ['omarchy-login carol@example.test auth'])
+        self.assertEqual(tally(ENTRA), 1)
+
+
 SYSTEM_AUTH = Path('/etc/pam.d/system-auth')
 SYSTEM_LOGIN = Path('/etc/pam.d/system-login')
 LOCK_FILE = Path('/etc/pam.d') / LOCK
+GREETD_GREETER = Path('/etc/pam.d/greetd-greeter')
 AAD_TOOL_AUTH = 'auth       sufficient   pam_himmelblau.so ignore_unknown_user set_authtok\n'
 
 # Each mutant is a known-bad stack the suite must reject: (file, old, new, tests that must fail).
@@ -431,6 +475,13 @@ MUTANTS = {
         (LOCK_FILE, '[success=3 default=bad]     pam_himmelblau.so',
          '[success=3 ignore=ignore default=bad] pam_himmelblau.so',
          ['NonLocalUnknown.test_homed_shaped_and_unknown_names_are_refused']),
+    ],
+    # The login screen's auth stack is reached only through setcred (greetd never
+    # authenticates the greeter), which the stub logs like every other stage.
+    'greeter-setcred-reaches-himmelblau': [
+        (GREETD_GREETER, 'auth      include   greetd\n',
+         'auth      optional  pam_himmelblau.so\nauth      include   greetd\n',
+         ['GreetdLoginScreen.test_greeter_session_never_reaches_himmelblau']),
     ],
     'lock-guard-0.5.3': [
         (LOCK_FILE, '[success=1 perm_denied=ignore default=die] pam_localuser.so',

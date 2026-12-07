@@ -40,12 +40,6 @@ if [[ -d $plugin_dir ]] && ! "$companion" check-plugin "$plugin_dir" >/dev/null 
   alert "Update the lock plugin to $version from an unlocked desktop: omarchy plugin update $plugin_id (review the diff), then omarchy-restart-shell and omarchy-himmelblau status"
 fi
 
-# 3. A replaced display manager needs a reboot; omarchy update offers one after its hooks.
-if "$companion" reboot-required >/dev/null 2>&1; then
-  command -v omarchy-state >/dev/null && omarchy-state set reboot-required
-  say 'sddm-himmelblau changed: reboot (not just log out) to start it.'
-fi
-
 if (( plugin_current )) && ! output=$("$companion" status 2>&1); then
   alert "Lock plugin check: $output"
 fi

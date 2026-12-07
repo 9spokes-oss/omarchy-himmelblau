@@ -3,9 +3,10 @@
  *
  * Each call is appended to LOG_PATH as "service user stage", then answered from
  * CONTROL_PATH, whose lines read "user stage RESULT" with stage one of auth,
- * account, prelim, update, session (prefixed with STAGE_PREFIX). A user/stage
- * pair with no line returns PAM_IGNORE, which is what Himmelblau returns for a
- * name it doesn't know. */
+ * setcred, account, prelim, update, session (prefixed with STAGE_PREFIX). A
+ * user/stage pair with no line returns PAM_IGNORE, which is what Himmelblau
+ * returns for a name it doesn't know; setcred with no line returns PAM_SUCCESS,
+ * as Himmelblau's does. */
 #define _GNU_SOURCE
 #include <security/pam_modules.h>
 #include <security/pam_ext.h>
@@ -28,12 +29,11 @@ static const struct { const char *name; int code; } results[] = {
     {"AUTHTOK_ERR", PAM_AUTHTOK_ERR}, {"CRED_INSUFFICIENT", PAM_CRED_INSUFFICIENT},
 };
 
-static int answer(pam_handle_t *pamh, const char *bare_stage)
+static int answer(pam_handle_t *pamh, const char *bare_stage, int code)
 {
     const void *service = NULL;
     const char *user = NULL;
     char line[512], u[256], s[32], r[32], stage[32];
-    int code = PAM_IGNORE;
 
     snprintf(stage, sizeof stage, "%s%s", STAGE_PREFIX, bare_stage);
 
@@ -66,35 +66,35 @@ static int answer(pam_handle_t *pamh, const char *bare_stage)
 int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {
     (void)flags; (void)argc; (void)argv;
-    return answer(pamh, "auth");
+    return answer(pamh, "auth", PAM_IGNORE);
 }
 
 int pam_sm_setcred(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {
-    (void)pamh; (void)flags; (void)argc; (void)argv;
-    return PAM_SUCCESS;
+    (void)flags; (void)argc; (void)argv;
+    return answer(pamh, "setcred", PAM_SUCCESS);
 }
 
 int pam_sm_acct_mgmt(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {
     (void)flags; (void)argc; (void)argv;
-    return answer(pamh, "account");
+    return answer(pamh, "account", PAM_IGNORE);
 }
 
 int pam_sm_chauthtok(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {
     (void)argc; (void)argv;
     if (flags & PAM_PRELIM_CHECK)
-        return answer(pamh, "prelim");
+        return answer(pamh, "prelim", PAM_IGNORE);
     if (flags & PAM_UPDATE_AUTHTOK)
-        return answer(pamh, "update");
+        return answer(pamh, "update", PAM_IGNORE);
     return PAM_SERVICE_ERR;
 }
 
 int pam_sm_open_session(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {
     (void)flags; (void)argc; (void)argv;
-    return answer(pamh, "session");
+    return answer(pamh, "session", PAM_IGNORE);
 }
 
 int pam_sm_close_session(pam_handle_t *pamh, int flags, int argc, const char **argv)

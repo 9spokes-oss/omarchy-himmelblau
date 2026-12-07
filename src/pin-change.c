@@ -13,7 +13,7 @@
 #include <string.h>
 #include "recovery-account.h"
 
-/* Same limits as the SDDM helper: 4096 UTF-16 code units are at most 12288
+/* The lock screen's limits: 4096 UTF-16 code units are at most 12288
  * UTF-8 bytes; longer PAM text is cut to MESSAGE_MAX bytes. */
 #define RESPONSE_MAX (3 * 4096)
 #define MESSAGE_MAX 8192
