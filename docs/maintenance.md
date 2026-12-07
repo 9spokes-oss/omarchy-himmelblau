@@ -88,10 +88,30 @@ from Omarchy's `pam-conversation` branch, and the companion's `system-auth` patc
   refused a wrong local password, unlocked with the right one (faillock tally empty),
   and Reset work PIN as a non-configured account failed safely and stayed locked.
 
-Not run with the companion's own login screen and lock: an Entra PIN sign-in, a first
-Entra sign-in, and a PIN reset as the work account (lab A ran the same Omarchy changes
-by hand). The error expiry came after both labs; `tests/greeter-conversation.mjs` and
-`tests/pam-conversation.mjs` cover it.
+### Merged 0.7.0 on lab B (2026-12-07)
+
+The package built from `main` after #14, the lock plugin added from GitHub, and Himmelblau
+4.0.8-4:
+
+- After a reboot greetd ran the companion's login screen (no fallback) and `doctor` was
+  clean. A local account's wrong password was refused and the right one signed in; at
+  the lock, a wrong password showed the failure and the right one unlocked (faillock
+  tally cleared).
+- The work account signed in with its Hello PIN through the companion's login screen.
+  It had no home yet, so Himmelblau stopped at the `/etc/skel` link: Hyprland's own
+  configuration and no Omarchy shell. The repair with `cp -a -n` left Hyprland's
+  generated `hyprland.lua` in place and the next desktop broken; `cp -a
+  --remove-destination` made the home match `/etc/skel` and gave Omarchy's desktop (the
+  README's repair).
+- At the clone lock, a wrong PIN was refused and the PIN asked again; the right one
+  unlocked. Reset work PIN (`Ctrl+R`) changed the PIN (`lastRecoveryResult: success`),
+  and the new PIN unlocked.
+- Himmelblau reports a wrong PIN as an ordinary message (not an error) and asks again,
+  so the error expiry (an error PAM shows expires the typed password) didn't run live;
+  `tests/greeter-conversation.mjs` and `tests/pam-conversation.mjs` cover it.
+
+Not run with the companion's own login screen: a first Entra sign-in (MFA, PIN
+enrolment); lab A ran it with the same Omarchy changes by hand.
 
 ## Validation procedure
 
