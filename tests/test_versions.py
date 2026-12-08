@@ -31,7 +31,7 @@ class VersionPinTest(unittest.TestCase):
     def test_upgrade_releases_are_older_releases(self):
         releases = json.loads((ROOT / 'assets/patches.json').read_text())['releases']
         number = lambda version: tuple(int(part) for part in version.split('.'))
-        # Empty until a release after 0.7.0: earlier releases set up Omarchy 4.5's SDDM.
+        # From 0.7.0 on: earlier releases set up Omarchy 4.5's SDDM.
         for version, entry in releases.items():
             self.assertLess(number(version), number(m.VERSION))
             self.assertGreaterEqual(number(version), (0, 7, 0))

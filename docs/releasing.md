@@ -37,8 +37,8 @@ the copy, the drop-in and the companion's greetd configuration instead.
 ## Releases upgrade accepts
 
 `upgrade` moves a setup from any release listed under `releases` in
-`assets/patches.json`. `0.7.0` is the first release for Omarchy 4.6, so the list is
-empty; 0.6.x setups on Omarchy 4.5 are rolled back there and set up again on 4.6. When
+`assets/patches.json`. The list starts at `0.7.0`, the first release for Omarchy 4.6;
+0.6.x setups on Omarchy 4.5 are rolled back there and set up again on 4.6. When
 you bump `VERSION`, add the release being replaced, from its tagged
 `assets/patches.json`:
 

@@ -214,7 +214,7 @@ only while every managed file is exactly what that release wrote. It rewrites on
 what changed between the two releases and records the new version, in one journalled
 transaction. It runs from a live desktop unless it replaces the lock PAM service; then
 log out of every graphical session and run it from a text console (the login screen
-may stay up). `0.7.0` is the first release for Omarchy 4.6, so none is listed yet.
+may stay up). `0.7.1` accepts `0.7.0`.
 
 It refuses anything else: an unlisted release, drift, or a pambase upgrade in the same
 update. Then run `sudo omarchy-himmelblau rollback` with the new companion, then
