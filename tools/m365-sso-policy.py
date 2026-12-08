@@ -14,7 +14,9 @@ INSTALLED_SCRIPT = Path('/usr/lib/omarchy-himmelblau/m365-sso-policy.py')
 INSTALLED_PRESET = Path('/usr/share/omarchy-himmelblau/chromium-m365-sso.json')
 PRESET = (INSTALLED_PRESET if Path(__file__).absolute() == INSTALLED_SCRIPT else
           Path(__file__).resolve().parents[1] / 'examples/chromium-m365-sso.json')
-POLICY_DIR = Path('/etc/chromium/policies/managed')
+# Himmelblau ships the extension for both; Omarchy 4.6 installs Chrome as the default.
+POLICY_DIRS = (('Chromium', Path('/etc/chromium/policies/managed')),
+               ('Chrome', Path('/etc/opt/chrome/policies/managed')))
 POLICY_NAME = '90-omarchy-himmelblau-m365.json'
 MISSING = object()
 LABEL = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z', re.ASCII)
@@ -78,7 +80,7 @@ def trusted(path, owner_uid, directory):
     if not expected(metadata.st_mode) or metadata.st_uid != owner_uid or metadata.st_mode & 0o022:
         raise PolicyError('Policy paths must be trusted, nonsymlink and not writable by other users')
     if directory and metadata.st_mode & 0o005 != 0o005:
-        raise PolicyError('Policy directories must be readable and traversable by Chromium')
+        raise PolicyError('Policy directories must be readable and traversable by the browser')
     return metadata
 
 
@@ -94,8 +96,9 @@ def root_sources():
         trusted(source, 0, False)
 
 
-def _install(policy, directory, boundary, owner_uid):
-    """Internal paths are injectable for isolated tests, never CLI options."""
+def _plan(policy, directory, boundary, owner_uid):
+    """Check one policy directory without writing; return its missing directories, or
+    None when the identical policy is already there."""
     boundary = Path(boundary)
     directory = Path(directory)
     relative = directory.relative_to(boundary)
@@ -127,7 +130,12 @@ def _install(policy, directory, boundary, owner_uid):
             elif apps_in(existing) is not MISSING and apps_in(existing) != apps_in(policy):
                 raise PolicyError('Another managed policy has conflicting extension wellKnownApps')
         if target.exists():
-            return False
+            return None
+    return missing
+
+
+def _publish(policy, directory, missing):
+    target = directory / POLICY_NAME
     for parent in missing:
         parent.mkdir(mode=0o755)
         parent.chmod(0o755)
@@ -157,7 +165,25 @@ def _install(policy, directory, boundary, owner_uid):
     finally:
         if temporary is not None:
             os.unlink(temporary)
-    return True
+
+
+def _install(policy, directory, boundary, owner_uid):
+    """Internal paths are injectable for isolated tests, never CLI options."""
+    return _install_all(policy, [directory], boundary, owner_uid)[0]
+
+
+def _install_all(policy, directories, boundary, owner_uid):
+    """Check every directory before writing any, so a refusal leaves all of them as they were."""
+    plans = []
+    for directory in directories:
+        try:
+            plans.append(_plan(policy, Path(directory), boundary, owner_uid))
+        except PolicyError as error:
+            raise PolicyError(f'{directory}: {error}') from None
+    for directory, missing in zip(directories, plans):
+        if missing is not None:
+            _publish(policy, Path(directory), missing)
+    return [missing is not None for missing in plans]
 
 
 def main(argv=None):
@@ -165,7 +191,7 @@ def main(argv=None):
     parser.add_argument('--sharepoint-host', required=True, help='Actual tenant SharePoint hostname')
     parser.add_argument('--onedrive-host', required=True, help='Actual tenant OneDrive -my hostname')
     parser.add_argument('--app-host', action='append', default=[], help='Additional exact SaaS hostname (repeatable)')
-    parser.add_argument('--install', action='store_true', help='Explicitly install the fixed Chromium managed policy as root')
+    parser.add_argument('--install', action='store_true', help='Explicitly install the fixed Chromium and Chrome managed policies as root')
     args = parser.parse_args(argv)
     try:
         if os.geteuid() == 0:
@@ -174,8 +200,10 @@ def main(argv=None):
         if args.install:
             if os.geteuid() != 0:
                 raise PolicyError('--install requires root')
-            installed = _install(policy, POLICY_DIR, Path('/'), 0)
-            print('M365 SSO policy installed.' if installed else 'M365 SSO policy already installed.')
+            names = [name for name, _ in POLICY_DIRS]
+            results = _install_all(policy, [path for _, path in POLICY_DIRS], Path('/'), 0)
+            for name, installed in zip(names, results):
+                print(f'M365 SSO policy {"installed" if installed else "already installed"} for {name}.')
         else:
             print(json.dumps(policy, indent=2))
     except (PolicyError, OSError, ValueError) as error:
