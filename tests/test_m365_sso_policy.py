@@ -176,16 +176,41 @@ class M365PolicyTest(unittest.TestCase):
             self.assertEqual((stage / path).read_bytes(), (ROOT / source).read_bytes(), path)
             self.assertEqual(stat.S_IMODE((stage / path).stat().st_mode), mode, path)
 
-    def test_cli_install_reports_new_or_identical_policy(self):
-        for installed, expected in [(True, 'M365 SSO policy installed.'),
-                                    (False, 'M365 SSO policy already installed.')]:
-            output = io.StringIO()
-            with self.subTest(installed=installed), patch.object(m.os, 'geteuid', return_value=0), \
-                    patch.object(m, 'root_sources'), patch.object(m, '_install', return_value=installed), \
-                    contextlib.redirect_stdout(output):
-                self.assertEqual(m.main(['--sharepoint-host', 'example.sharepoint.com',
-                                         '--onedrive-host', 'example-my.sharepoint.com', '--install']), 0)
-            self.assertEqual(output.getvalue(), expected + '\n')
+    def test_cli_install_reports_new_or_identical_policy_per_browser(self):
+        output = io.StringIO()
+        with patch.object(m.os, 'geteuid', return_value=0), patch.object(m, 'root_sources'), \
+                patch.object(m, '_install_all', return_value=[True, False]) as install, \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(m.main(['--sharepoint-host', 'example.sharepoint.com',
+                                     '--onedrive-host', 'example-my.sharepoint.com', '--install']), 0)
+        self.assertEqual(install.call_args.args[1], [Path('/etc/chromium/policies/managed'),
+                                                     Path('/etc/opt/chrome/policies/managed')])
+        self.assertEqual(output.getvalue(), 'M365 SSO policy installed for Chromium.\n'
+                                            'M365 SSO policy already installed for Chrome.\n')
+
+    def test_installs_every_browser_directory(self):
+        chrome = self.root / 'opt/chrome/policies/managed'
+        self.assertEqual(m._install_all(self.policy, [self.directory, chrome], self.root, os.getuid()),
+                         [True, True])
+        for directory in (self.directory, chrome):
+            self.assertEqual(json.loads((directory / m.POLICY_NAME).read_text()), self.policy)
+        self.assertEqual(m._install_all(self.policy, [self.directory, chrome], self.root, os.getuid()),
+                         [False, False])
+
+    def test_existing_chromium_policy_adds_only_chrome(self):
+        chrome = self.root / 'opt/chrome/policies/managed'
+        self.assertTrue(self.install())
+        self.assertEqual(m._install_all(self.policy, [self.directory, chrome], self.root, os.getuid()),
+                         [False, True])
+
+    def test_refusal_in_any_browser_directory_writes_none(self):
+        chrome = self.root / 'opt/chrome/policies/managed'
+        chrome.mkdir(parents=True)
+        (chrome / m.POLICY_NAME).write_text('{}')
+        with self.assertRaisesRegex(m.PolicyError, str(chrome)):
+            m._install_all(self.policy, [self.directory, chrome], self.root, os.getuid())
+        self.assertFalse(self.directory.exists())
+        self.assertEqual((chrome / m.POLICY_NAME).read_text(), '{}')
 
     def test_install_under_restrictive_umask_is_public_and_idempotent(self):
         previous = os.umask(0o077)

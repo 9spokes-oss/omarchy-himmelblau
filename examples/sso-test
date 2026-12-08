@@ -9,4 +9,10 @@ case "${1:-extensions}" in
   apps) url='https://myapps.microsoft.com' ;;
   *) printf '%s\n' 'Usage: sso-test [extensions|apps]' >&2; exit 2 ;;
 esac
-exec chromium --user-data-dir="$HOME/.local/share/omarchy-himmelblau/sso-proof" --no-first-run "$url"
+# The default browser if it is Chrome or Chromium; otherwise Chrome, then Chromium.
+case "$(xdg-settings get default-web-browser 2>/dev/null || true)" in
+  google-chrome*) browser=google-chrome-stable ;;
+  chromium*) browser=chromium ;;
+  *) if command -v google-chrome-stable >/dev/null 2>&1; then browser=google-chrome-stable; else browser=chromium; fi ;;
+esac
+exec "$browser" --user-data-dir="$HOME/.local/share/omarchy-himmelblau/sso-proof" --no-first-run "$url"

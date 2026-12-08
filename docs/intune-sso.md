@@ -41,13 +41,13 @@ Microsoft's [documented Linux enrollment path](https://learn.microsoft.com/en-us
 
 ## Browser SSO
 
-The tested Himmelblau Arch package already provides Chromium's managed extension policy, the native messaging host and the work-user D-Bus broker. The [Linux Entra SSO extension](https://chromewebstore.google.com/detail/linux-entra-sso/jlnfnnolkbjieggibinobhkjdfbpcohn), offered by `felix.moessbauer`, has ID `jlnfnnolkbjieggibinobhkjdfbpcohn`; the native host must allowlist that exact origin. Verify root ownership of its manifest/executable and that the extension is enabled in the intended work-user profile.
+The tested Himmelblau Arch package already provides the managed extension policy and native messaging host for both Chromium and Google Chrome (Omarchy 4.6's default browser), plus the work-user D-Bus broker. The [Linux Entra SSO extension](https://chromewebstore.google.com/detail/linux-entra-sso/jlnfnnolkbjieggibinobhkjdfbpcohn), offered by `felix.moessbauer`, has ID `jlnfnnolkbjieggibinobhkjdfbpcohn`; the native host must allowlist that exact origin. Verify root ownership of its manifest/executable and that the extension is enabled in the intended work-user profile.
 
 The extension uses the local broker and the desktop's Entra sign-in to obtain browser SSO. Ordinary browser cookies and Microsoft session/MFA policies still apply. Validate the work user's `himmelblau-broker.service` and D-Bus name `com.microsoft.identity.broker1`; checking the recovery account's user service does not test the work session. D-Bus activation may leave the broker inactive until requested.
 
 The extension's **Online** indicator establishes native-host connectivity, not successful web sign-in. In version `1.13.0`, its compliance indicator does not gate the SSO header path; a Microsoft Conditional Access policy can separately require compliance. Do not attribute an authentication prompt to the badge alone. Account selection is compatible with SSO; a subsequent password, PIN or MFA challenge is a separate outcome.
 
-Chromium's machine policy applies across profiles, but optional host-permission
+The browser's machine policy applies across profiles, but optional host-permission
 approval and the extension's selected account belong to each profile. Before
 checking permissions or comparing sign-in and restart results, open
 `chrome://version` and verify **Profile Path**. Record the path and confirm that
@@ -57,17 +57,19 @@ not establish the state of another.
 For a fresh-profile test, first verify that `$HOME/.local/share/omarchy-himmelblau/sso-proof` does not exist. If it already exists, choose a different unused profile path for a new proof; do not treat reused cookies as fresh SSO evidence. Run in the work user's VM terminal:
 
 ```sh
-chromium --user-data-dir="$HOME/.local/share/omarchy-himmelblau/sso-proof" --no-first-run about:blank
+google-chrome-stable --user-data-dir="$HOME/.local/share/omarchy-himmelblau/sso-proof" --no-first-run about:blank
 ```
 
+Use `chromium` in place of `google-chrome-stable` to test Chromium.
+
 In that dedicated-profile window, enter `chrome://extensions` in the address bar
-or use the browser menu to manage extensions. Normal desktop Chromium command-line
+or use the browser menu to manage extensions. Normal desktop command-line
 launches can reject internal `chrome://` URLs; opening `about:blank` does not
 guarantee that an internal page opens automatically.
 
 Wait for the extension to install and enable before opening the intended Microsoft work application. Record whether account selection or further credentials were needed, then test reopening the browser. Existing cookies in an older profile cannot establish broker SSO. Never inspect or capture tokens, cookies, PRTs or authentication traffic as proof.
 
-An optional dedicated-profile launcher is installed at `/usr/share/doc/omarchy-himmelblau/examples/sso-test`. Copy it to `~/sso-test` as the desktop user, using mode `0700`. Run `~/sso-test` to open a blank page with instructions to enter `chrome://extensions` manually, and `~/sso-test apps` for My Apps. Both commands intentionally reuse the same profile, including on reopening; the launcher does not itself establish that the profile is fresh. A normal desktop Chromium launch can open a different profile from this dedicated launcher. Verify **Profile Path** rather than assuming the windows share permissions or account selection. This convenience file is user-owned; the companion does not overwrite home-directory launchers during package upgrades.
+An optional dedicated-profile launcher is installed at `/usr/share/doc/omarchy-himmelblau/examples/sso-test`. Copy it to `~/sso-test` as the desktop user, using mode `0700`. It starts the default browser when that is Chrome or Chromium, and otherwise Chrome if installed, then Chromium. Run `~/sso-test` to open a blank page with instructions to enter `chrome://extensions` manually, and `~/sso-test apps` for My Apps. Both commands intentionally reuse the same profile, including on reopening; the launcher does not itself establish that the profile is fresh. A normal desktop browser launch can open a different profile from this dedicated launcher. Verify **Profile Path** rather than assuming the windows share permissions or account selection. This convenience file is user-owned; the companion does not overwrite home-directory launchers during package upgrades.
 
 ## Background SSO permissions
 
@@ -105,16 +107,19 @@ network discovery or infers tenant ownership from a hostname.
 
 By default the script prints JSON and changes nothing. Add `--install` and run with
 `sudo /usr/lib/omarchy-himmelblau/m365-sso-policy.py` (with the same hostname
-arguments) for the fixed file
-`/etc/chromium/policies/managed/90-omarchy-himmelblau-m365.json`. The installer checks
+arguments) for the fixed files
+`/etc/chromium/policies/managed/90-omarchy-himmelblau-m365.json` (Chromium) and
+`/etc/opt/chrome/policies/managed/90-omarchy-himmelblau-m365.json` (Chrome). It checks
+both directories before writing either. The installer checks
 trusted nonsymlink paths, writes a new root-owned `0644` file, accepts identical
 existing content, and refuses different target content or conflicting managed
 `wellKnownApps` values. It does not silently replace existing policy.
 
-Review existing `/etc/chromium/policies/managed/*.json` files for conflicting
+Review existing `/etc/chromium/policies/managed/*.json` and
+`/etc/opt/chrome/policies/managed/*.json` files for conflicting
 `3rdparty.extensions.jlnfnnolkbjieggibinobhkjdfbpcohn` settings. Install the reviewed
 JSON as a separate root-owned, mode `0644` policy file; do not overwrite an existing
-policy blindly. Linux Chromium maps settings directly under that extension ID,
+policy blindly. Chromium and Chrome on Linux map settings directly under that extension ID,
 as documented by [Chromium](https://www.chromium.org/administrators/configuring-policy-for-extensions/#linux).
 The package ships the generator and preset at fixed root-owned paths under
 `/usr/lib/omarchy-himmelblau` and `/usr/share/omarchy-himmelblau`; it does not activate

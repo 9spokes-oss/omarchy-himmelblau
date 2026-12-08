@@ -34,7 +34,8 @@ email domain):
 sudo /usr/lib/omarchy-himmelblau/m365-sso-policy.py --sharepoint-host example.sharepoint.com --onedrive-host example-my.sharepoint.com --install
 ```
 
-Omit `sudo` and `--install` to preview JSON first; add `--app-host app.example.com`
+It installs the policy for both Chromium and Chrome. Omit `sudo` and `--install` to
+preview JSON first; add `--app-host app.example.com`
 for other applications. Then reload `chrome://policy` and approve the extension's
 pending permission request. See [configuration and validation](docs/intune-sso.md#background-sso-permissions).
 
