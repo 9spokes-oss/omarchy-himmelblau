@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-VERSION = '0.7.1'
+VERSION = '0.7.2'
 ASSETS = Path('/usr/share/omarchy-himmelblau')
 COMMAND_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
 OMARCHY_ENV = {'OMARCHY_PATH': '/usr/share/omarchy'}

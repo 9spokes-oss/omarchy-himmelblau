@@ -2,7 +2,7 @@
 # AUR recipe: the release recipe (packaging/PKGBUILD), built from the tagged GitHub
 # archive instead of a release export.
 pkgname=omarchy-himmelblau
-pkgver=0.7.1
+pkgver=0.7.2
 pkgrel=1
 _commit=@RELEASE_COMMIT@
 pkgdesc='Experimental explicit Omarchy companion for an existing Himmelblau installation'
