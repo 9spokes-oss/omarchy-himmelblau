@@ -56,11 +56,25 @@
         "plugin/LICENSE": "c9d4e8860cd7799a02e3dd574556afd4a3740aa340eb645134dc4c78a59b441c",
         "plugin/provenance.json": "e7e14d991a1ecd010cc76355cb2b638d79a996f7120b48fb1a2b92b7e5e94383"
       }
+    },
+    "0.7.1": {
+      "lock-pam": "7dc5349694f27d65f8a4fc1c542336d53602e571847d7447acfb3e699dcde73e",
+      "plugin-files": {
+        "manifest.json": "59ee253a5356ee4e2c3f1aa233cc2fd5b70b4404953ad51963893caabd559ca2",
+        "plugin/UPSTREAM-LICENSE": "717ba1949502290f8e47688ae2e323acd06c8ca47aec9f7596b15f678c1af4a2",
+        "plugin/generate.py": "ecdb4e78bff76963ad8011855a4f6eb80029ea1058f02b066c9f45523b3fdc68",
+        "plugin/Service.qml": "7846d22412fba9fffa156e64c64849783dac9699c39d13a3beaa668ce88a4566",
+        "plugin/LockView.qml": "3c5f09475f9e7c94d8223fd295af756dd27a156fa720d18ee01d83752677a294",
+        "plugin/FingerprintModel.js": "6684762de3e3b88445a165344a9093e8faedb0647137199f16ffd1861db6f87c",
+        "plugin/poster.sh": "4941c8ae143a0ed0b226a6c54e1f94cbdd5937907cc01d0d0866c0cf34d916df",
+        "plugin/LICENSE": "c9d4e8860cd7799a02e3dd574556afd4a3740aa340eb645134dc4c78a59b441c",
+        "plugin/provenance.json": "e7e14d991a1ecd010cc76355cb2b638d79a996f7120b48fb1a2b92b7e5e94383"
+      }
     }
   },
   "fixed-plugin": {
     "id": "9spokes.himmelblau-lock",
-    "version": "0.7.1",
+    "version": "0.7.2",
     "upstream": {
       "Service.qml": "62ee28db8469fe7e57d0b2f950077c483778416402a2ff0d2c06c3c8bf06fe3c",
       "LockView.qml": "24b0833d34db9e6b21dc83460c31ddd011f7ac7ae2ddf8257d03e641bfb929bd",
@@ -69,7 +83,7 @@
       "manifest.json": "58af8610a79045dfc09b541a5c2fdfd2e8886624549a49114ba424b4833cc546"
     },
     "files": {
-      "manifest.json": "59ee253a5356ee4e2c3f1aa233cc2fd5b70b4404953ad51963893caabd559ca2",
+      "manifest.json": "8852ebe7bb16df35c064807401aa15de5bb9cd28bcfe0e7133dd4a774c7e6457",
       "plugin/UPSTREAM-LICENSE": "717ba1949502290f8e47688ae2e323acd06c8ca47aec9f7596b15f678c1af4a2",
       "plugin/generate.py": "ecdb4e78bff76963ad8011855a4f6eb80029ea1058f02b066c9f45523b3fdc68",
       "plugin/Service.qml": "7846d22412fba9fffa156e64c64849783dac9699c39d13a3beaa668ce88a4566",
