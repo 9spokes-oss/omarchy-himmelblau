@@ -38,7 +38,8 @@ What 4.6 changed and what carried over:
   from v4.6.0 (`6b6da2112e2a08afdd92313d41f02ba011beeaa1`) plus Omarchy's
   `pam-conversation` branch (`login/generate.py`, `assets/login-screen.patch`). The
   patch adds one change to the branch: an error PAM shows also expires the password
-  typed beforehand, as a held message does.
+  typed beforehand, as a held message does. `assets/login-last-user.patch`, the
+  companion's own, then prefills the account the last successful sign-in used.
 - **nsswitch.** Reinstalling `omarchy-settings` copies Omarchy's own
   `/etc/nsswitch.conf` over Himmelblau's entries. `setup` refuses and `doctor`
   reports it.

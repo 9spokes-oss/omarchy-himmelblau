@@ -10,15 +10,16 @@ const source = greeter.replace(/(id: held\b[\s\S]*?)onTriggered: \{/,
   '$1function heldTriggered() { var message = held.message;');
 assert.notEqual(source, greeter);
 
-const FUNCTIONS = ['dismiss', 'submit', 'restart', 'cancel', 'refuse', 'onAuthMessage', 'onReadyToLaunch',
+const FUNCTIONS = ['dismiss', 'submit', 'restart', 'remembered', 'remember', 'cancel', 'refuse', 'onAuthMessage', 'onReadyToLaunch',
   'onAuthFailure', 'onError', 'heldTriggered'];
 const GreetdState = { Inactive: 0, Authenticating: 1, ReadyToLaunch: 2, Launching: 3, Launched: 4 };
 
 // The login screen as it starts: for a named user (OMARCHY_GREETER_USER), or asking
-// for one (--ask-user).
-function harness(namedUser = '') {
+// for one (--ask-user), with what the last sign-in saved (lastUserPath).
+function harness(namedUser = '', saved = '') {
   const state = {
     namedUser,
+    lastUserPath: '/var/lib/omarchy-himmelblau-login/last-user',
     user: namedUser,
     session: ['/usr/share/omarchy/default/splash/login-session'],
     phase: 'password',
@@ -40,6 +41,17 @@ function harness(namedUser = '') {
     fakeProgress: { running: false, restart() { this.running = true; }, stop() { this.running = false; } },
   };
   state.root = state;
+  state.lastUser = {
+    content: saved,
+    saves: [],
+    text() { return this.content; },
+    // Before the session launches, which ends the login screen.
+    setText(text) {
+      assert.equal(state.Greetd.launches.length, 0);
+      this.saves.push(text);
+      this.content = text;
+    },
+  };
   state.held = {
     running: false,
     message: '',
@@ -64,6 +76,7 @@ function harness(namedUser = '') {
     fail(message = '') { this.state = GreetdState.Inactive; state.onAuthFailure(message); },
   };
   loadFunctions(source, FUNCTIONS, state);
+  state.password.text = state.remembered(); // Component.onCompleted.
   state.type = (text) => { state.password.text = text; state.submit(); };
   return state;
 }
@@ -246,4 +259,78 @@ assert.equal(s.password.failed, true);
 assert.equal(s.pending, '');
 assert.equal(s.step, 'password');
 
-console.log('PASS: login screen conversations: typed UPN, PAM prompts and messages, expiry, cancel and retry');
+// The last user: saved when a sign-in succeeds, and in the field when the next login
+// screen starts, for Enter to take.
+s = harness();
+greetd = s.Greetd;
+assert.equal(s.password.text, '');
+s.type('bob@example.com');
+s.type('dummy-pin');
+greetd.ask('PIN: ');
+greetd.ready();
+assert.deepEqual(s.lastUser.saves, ['bob@example.com\n']);
+assert.equal(greetd.launches.length, 1);
+s = harness('', 'bob@example.com\n');
+greetd = s.Greetd;
+assert.equal(s.password.text, 'bob@example.com');
+assert.equal(s.step, 'user');
+s.submit();
+assert.deepEqual(greetd.sessions, ['bob@example.com']);
+s.type('dummy-pin');
+greetd.ask('PIN: ');
+greetd.ready();
+assert.deepEqual(s.lastUser.saves, []); // Unchanged, so not written again.
+
+// Escape clears it, for another account.
+s = harness('', 'bob@example.com\n');
+s.dismiss();
+assert.equal(s.password.text, '');
+
+// A failed or cancelled sign-in saves nothing, and the field goes back to the saved
+// name, never to what was typed (perhaps a password, in the clear).
+s = harness('', 'bob@example.com\n');
+greetd = s.Greetd;
+s.password.text = '';
+s.type('dummy-password-typed-as-name');
+greetd.fail('Unknown user');
+assert.equal(s.password.text, 'bob@example.com');
+assert.equal(s.password.failed, true);
+s.type('carol@example.com');
+greetd.ask('Password: ');
+s.dismiss();
+assert.equal(s.password.text, 'bob@example.com');
+assert.deepEqual(s.lastUser.saves, []);
+
+// Only the first line, without control characters, and nothing over 256 characters.
+assert.equal(harness('', 'bob@example.com\x1b[2J\nmallory\n').password.text, 'bob@example.com[2J');
+assert.equal(harness('', `${'a'.repeat(257)}\n`).password.text, '');
+
+// A save or read that throws only logs: the session still launches, and a failed
+// sign-in still gets back to the name field.
+s = harness();
+greetd = s.Greetd;
+s.lastUser.setText = () => { throw new Error('EACCES'); };
+s.type('bob@example.com');
+s.type('dummy-pin');
+greetd.ask('PIN: ');
+greetd.ready();
+assert.equal(greetd.launches.length, 1);
+s = harness();
+greetd = s.Greetd;
+s.lastUser.text = () => { throw new Error('EIO'); };
+s.type('bob@example.com');
+greetd.fail();
+assert.equal(s.phase, 'password');
+assert.equal(s.step, 'user');
+assert.equal(s.password.text, '');
+
+// A named user's login screen neither shows nor saves one.
+s = harness('alice@example.com', 'bob@example.com\n');
+greetd = s.Greetd;
+assert.equal(s.password.text, '');
+s.type('dummy-pin');
+greetd.ask('PIN: ');
+greetd.ready();
+assert.deepEqual(s.lastUser.saves, []);
+
+console.log('PASS: login screen conversations: typed UPN, PAM prompts and messages, expiry, cancel and retry, last user');

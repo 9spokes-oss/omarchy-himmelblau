@@ -20,6 +20,11 @@ ShellRoot {
 
   readonly property string namedUser: Quickshell.env("OMARCHY_GREETER_USER") ?? ""
   property string user: namedUser
+  // When none is named, the field starts with the name the last sign-in here
+  // used, for Enter to take, or Backspace or Escape to change. It's saved only
+  // once a sign-in succeeds, so neither a mistyped name nor a password typed
+  // there by mistake ever is, and never shows again.
+  readonly property string lastUserPath: "/var/lib/omarchy-himmelblau-login/last-user"
   // default/splash/login-session, which autologin starts too.
   readonly property var session: ["/usr/share/omarchy/default/splash/login-session"]
 
@@ -118,7 +123,34 @@ ShellRoot {
     phase = "password"
     fakeProgress.stop()
     progress = 0
+    password.text = remembered()
   }
+
+  // The saved name: its first line, without control characters, as
+  // Password.append would have typed it. Neither reading nor saving it ever
+  // stands in the way of signing in.
+  function remembered() {
+    if (namedUser !== "") return ""
+    try {
+      const name = lastUser.text().split("\n")[0].replace(/[\x00-\x1f\x7f-\x9f]/g, "").trim()
+      return name.length <= 256 ? name : ""
+    } catch (e) {
+      console.warn("Could not read the last user:", e)
+      return ""
+    }
+  }
+
+  // Before the session starts, which ends the login screen.
+  function remember() {
+    if (namedUser !== "" || user === remembered()) return
+    try {
+      lastUser.setText(user + "\n")
+    } catch (e) {
+      console.warn("Could not save the last user:", e)
+    }
+  }
+
+  Component.onCompleted: password.text = remembered()
 
   function cancel() {
     if (Greetd.state === GreetdState.Launching || Greetd.state === GreetdState.Launched) return
@@ -177,6 +209,7 @@ ShellRoot {
     }
 
     function onReadyToLaunch() {
+      root.remember()
       Greetd.launch(root.session, [], true)
     }
 
@@ -193,6 +226,16 @@ ShellRoot {
   SplashColors {
     id: theme
     path: "/var/lib/omarchy/login/colors"
+  }
+
+  // The package's tmpfiles.d creates its directory, the greeter user's own.
+  FileView {
+    id: lastUser
+    path: root.lastUserPath
+    blockLoading: true
+    blockWrites: true
+    printErrors: false
+    onSaveFailed: error => console.warn("Could not save the last user to", root.lastUserPath, error)
   }
 
   Timer {

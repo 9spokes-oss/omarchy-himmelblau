@@ -3,7 +3,8 @@
 
 Omarchy 4.6's greeter answers only PAM's first prompt. Until Omarchy's own login screen
 carries PAM's whole conversation, the companion ships a copy with that change
-(assets/login-screen.patch) and greetd runs it (setup's drop-in and configuration).
+(assets/login-screen.patch), plus its own prefill of the last user's name
+(assets/login-last-user.patch), and greetd runs it (setup's drop-in and configuration).
 Only the files that differ are copies; the package links every other ui/*.qml to
 Omarchy's own. upstream.sha256 pins every Omarchy file the copy was made from or links
 to: when one changes, the launcher runs Omarchy's own greeter instead.
@@ -21,9 +22,10 @@ STOCK = '/usr/share/omarchy/default/splash'
 TREE = '/usr/lib/omarchy-himmelblau/login'
 RECOVERY_ACCOUNT = '/etc/omarchy-himmelblau/recovery-account'
 COPIED = ('greeter', 'greeter.lua', 'ui/greeter.qml', 'ui/Splash.qml')
-PATCHED = {  # What the patch must produce, before the companion's own path changes.
+PATCHES = ('login-screen.patch', 'login-last-user.patch')
+PATCHED = {  # What the patches must produce, before the companion's own path changes.
     'greeter': '0b43c0b43ab021070cefa62574e3cff43a0fd182adcc0f7951ecc50cac7df676',
-    'ui/greeter.qml': 'eeb5f81852533d7036f1fc0f028dc08109cf2e58fdfcfdd1c498dbb559d092a1',
+    'ui/greeter.qml': '54bd7553239119f8ef70670a378971dddce40e64dd567a9188f702c06d0a0b30',
     'ui/Splash.qml': '74e1e147495c9da2053380de446b0138c6c9562206e3577792d33d45dd237908',
 }
 GATE = f'''# omarchy-himmelblau's login screen until Omarchy's carries PAM's whole conversation:
@@ -65,10 +67,11 @@ def generated():
         for name in PATCHED:
             (Path(work) / name).parent.mkdir(parents=True, exist_ok=True)
             (Path(work) / name).write_bytes(files[name])
-        subprocess.run(['/usr/bin/patch', '--batch', '--fuzz=0', '-p1', '-d', work],
-                       input=(ROOT / 'assets/login-screen.patch').read_bytes(), check=True,
-                       capture_output=True, timeout=5,
-                       env={'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'})
+        for patch in PATCHES:
+            subprocess.run(['/usr/bin/patch', '--batch', '--fuzz=0', '-p1', '-d', work],
+                           input=(ROOT / 'assets' / patch).read_bytes(), check=True,
+                           capture_output=True, timeout=5,
+                           env={'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'})
         for name, expected in PATCHED.items():
             files[name] = (Path(work) / name).read_bytes()
             if sha(files[name]) != expected:

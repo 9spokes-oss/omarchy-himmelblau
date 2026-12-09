@@ -167,6 +167,11 @@ class M365PolicyTest(unittest.TestCase):
         self.assertEqual(linked, sorted(f'{name}.qml' for name in (
             'Eye', 'Keyboard', 'Layouts', 'Lock', 'Logo', 'Password', 'SplashColors', 'shell')))
         self.assertEqual(os.readlink(login / 'ui/Eye.qml'), '/usr/share/omarchy/default/splash/ui/Eye.qml')
+        # Where the login screen saves the last user's name: the greeter user's own.
+        tmpfiles = stage / 'usr/lib/tmpfiles.d/omarchy-himmelblau.conf'
+        self.assertEqual(stat.S_IMODE(tmpfiles.stat().st_mode), 0o644)
+        self.assertIn('\nd /var/lib/omarchy-himmelblau-login 0700 greeter greeter -\n', tmpfiles.read_text())
+        self.assertIn('"/var/lib/omarchy-himmelblau-login/last-user"', (login / 'ui/greeter.qml').read_text())
         self.assertTrue((stage / 'etc/systemd/system/greetd.service.d').is_dir())
         self.assertEqual(list((stage / 'etc/systemd/system/greetd.service.d').iterdir()), [])
         # The upgrade hooks: pacman's notice, and omarchy update's per-user hook and its logic.
