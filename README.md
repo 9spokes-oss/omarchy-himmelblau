@@ -115,6 +115,12 @@ Authenticator, for example) show below the field. Escape at a prompt starts over
 expired local password can't be changed here: greetd 0.10.3 never runs PAM's password
 change, so change it from a text console.
 
+The field starts with the account the last successful sign-in used: press Enter to
+take it, or Backspace or Escape to type another. Only a sign-in that succeeds saves
+it, in `/var/lib/omarchy-himmelblau-login/last-user` (the `greeter` account's own
+directory, which the package's tmpfiles.d entry creates), so anyone at the login
+screen sees that name. `rollback` leaves the file; delete the directory to forget it.
+
 ### Name service
 
 Omarchy's `omarchy-settings` package replaces `/etc/nsswitch.conf` with its own copy

@@ -43,6 +43,7 @@ install: build/pin-change
 	install -Dm755 login/greeter $(DESTDIR)$(PREFIX)/lib/omarchy-himmelblau/login/greeter
 	install -Dm644 login/greeter.lua login/upstream.sha256 -t $(DESTDIR)$(PREFIX)/lib/omarchy-himmelblau/login/
 	install -Dm644 login/ui/greeter.qml login/ui/Splash.qml -t $(DESTDIR)$(PREFIX)/lib/omarchy-himmelblau/login/ui/
+	install -Dm644 login/tmpfiles.conf $(DESTDIR)$(PREFIX)/lib/tmpfiles.d/omarchy-himmelblau.conf
 	for name in $$(awk '$$2 ~ /^ui\// { print $$2 }' login/upstream.sha256); do \
 	  [ -e login/$$name ] || ln -s /usr/share/omarchy/default/splash/$$name $(DESTDIR)$(PREFIX)/lib/omarchy-himmelblau/login/$$name || exit 1; \
 	done

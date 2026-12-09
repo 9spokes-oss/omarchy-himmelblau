@@ -29,7 +29,8 @@ archive, `source.tar.gz` and `SHA256SUMS` together.
 The login screen copy pins the Omarchy files it was made from
 (`login/upstream.sha256`). After an Omarchy release changes one, installed copies
 fall back to Omarchy's own greeter (PIN sign-in only). Update
-`tests/fixtures/splash/` from the new Omarchy tag, rebase `assets/login-screen.patch`,
+`tests/fixtures/splash/` from the new Omarchy tag, rebase `assets/login-screen.patch`
+and `assets/login-last-user.patch`,
 update the hashes in `login/generate.py`, regenerate with `python3 login/generate.py`
 and release. Once Omarchy's own login screen carries the whole PAM conversation, drop
 the copy, the drop-in and the companion's greetd configuration instead.
