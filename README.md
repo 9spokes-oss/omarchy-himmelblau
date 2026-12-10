@@ -138,7 +138,23 @@ missing.
 
 ### First sign-in and setup
 
-Before setup, the account must have signed in once through Himmelblau: until then
+The short way: install `himmelblau` and `omarchy-himmelblau`, then run this as the
+local administrator, in a terminal on the desktop:
+
+```sh
+omarchy-himmelblau onboard
+```
+
+It asks for the work account, says what it will do, and runs the steps below, each root
+step through `sudo`: `sudo omarchy-himmelblau prepare` (sets `domain` in
+`/etc/himmelblau/himmelblau.conf`, refusing a conflicting one, and enables and starts
+the daemons), the first sign-in, `setup` after a second confirmation, and `doctor`. It
+stops at the first failure; run it again to retry. After the reboot, sign in with the
+work account and run `omarchy-himmelblau onboard` again there: it adds and enables the
+lock plugin (review its trust prompt), runs `status`, and offers the `omarchy update`
+hook. It never installs packages.
+
+The steps by hand: before setup, the account must have signed in once through Himmelblau: until then
 Himmelblau answers a name lookup with a computed entry but not the reverse lookup, and
 `setup` refuses. Set `domain` in `/etc/himmelblau/himmelblau.conf` (setup adds the
 rest), then:
