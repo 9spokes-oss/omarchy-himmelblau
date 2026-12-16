@@ -30,6 +30,7 @@ install: build/pin-change
 	install -Dm755 hooks/post-update $(DESTDIR)$(PREFIX)/lib/omarchy-himmelblau/post-update
 	install -Dm755 hooks/omarchy-himmelblau $(DESTDIR)$(PREFIX)/share/omarchy-himmelblau/post-update/omarchy-himmelblau
 	install -Dm644 hooks/omarchy-himmelblau.hook $(DESTDIR)$(PREFIX)/share/libalpm/hooks/omarchy-himmelblau.hook
+	install -Dm644 hooks/omarchy-himmelblau-nss.hook $(DESTDIR)$(PREFIX)/share/libalpm/hooks/omarchy-himmelblau-nss.hook
 	install -dm755 $(DESTDIR)$(PREFIX)/share/omarchy-himmelblau
 	install -m644 assets/*.patch assets/patches.json $(DESTDIR)$(PREFIX)/share/omarchy-himmelblau/
 	install -Dm644 LICENSE $(DESTDIR)$(PREFIX)/share/licenses/omarchy-himmelblau/LICENSE

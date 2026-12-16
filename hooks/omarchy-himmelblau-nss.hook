@@ -1,0 +1,15 @@
+# omarchy-settings copies Omarchy's nsswitch.conf over /etc/nsswitch.conf on every
+# install or upgrade, dropping the himmelblau sources: no Entra account resolves and
+# the work account can neither sign in nor unlock. This puts them back. The companion
+# is a target too, so installing it repairs a machine an earlier update left broken.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = omarchy-settings
+Target = omarchy-himmelblau
+
+[Action]
+Description = Restoring Himmelblau's sources in /etc/nsswitch.conf...
+When = PostTransaction
+Exec = /usr/bin/omarchy-himmelblau restore-nss

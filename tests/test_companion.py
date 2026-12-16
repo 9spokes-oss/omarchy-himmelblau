@@ -69,7 +69,7 @@ class CompanionTest(unittest.TestCase):
             'CONFIG': 'etc/himmelblau/himmelblau.conf',
             'GREETD_CONFIG': 'etc/greetd/omarchy-himmelblau.toml',
             'GREETD_DROPIN': 'etc/systemd/system/greetd.service.d/90-omarchy-himmelblau.conf',
-            'NSSWITCH': 'etc/nsswitch.conf',
+            'NSSWITCH': 'etc/nsswitch.conf', 'NSS_MODULE': 'usr/lib/libnss_himmelblau.so.2',
             'SUDOERS': 'etc/sudoers.d/90-himmelblau-user', 'LOCAL_PASSWD': 'etc/passwd',
             'SERVER_CONFIG': 'cache/generated.conf', 'CACHE_ALIAS': 'cache/himmelblaud',
             'CACHE_TARGET': 'cache/private/himmelblaud',
@@ -1065,6 +1065,38 @@ class CompanionTest(unittest.TestCase):
         self.assertIn('does not resolve through NSS', str(raised.exception))
         m.NSSWITCH.write_text(NSSWITCH_HIMMELBLAU)
         m.doctor()
+
+    def restore(self):
+        before = m.sys.stdout.getvalue()
+        m.main(['restore-nss'])  # Never raises.
+        return m.sys.stdout.getvalue()[len(before):]
+
+    def test_restore_nss_puts_back_what_an_omarchy_settings_upgrade_drops(self):
+        m.NSSWITCH.parent.mkdir(parents=True, exist_ok=True)
+        m.NSSWITCH.write_text(NSSWITCH_OMARCHY)
+        m.NSSWITCH.chmod(0o644)
+        with patch.object(m.os, 'geteuid', return_value=0):
+            self.assertEqual(self.restore(), '')  # No himmelblau package: left alone.
+            self.assertEqual(m.NSSWITCH.read_text(), NSSWITCH_OMARCHY)
+            m.NSS_MODULE.parent.mkdir(parents=True, exist_ok=True)
+            m.NSS_MODULE.write_bytes(b'')
+            self.assertIn('put himmelblau back', self.restore())
+            self.assertEqual(m.NSSWITCH.read_text(), NSSWITCH_HIMMELBLAU)
+            self.assertEqual(m.nss_issues(), [])
+            self.assertEqual(stat.S_IMODE(m.NSSWITCH.stat().st_mode), 0o644)
+            self.assertEqual(self.restore(), '')  # Already there: untouched.
+            # One line missing it, with a comment: only that line changes, comment kept.
+            m.NSSWITCH.write_text(NSSWITCH_HIMMELBLAU.replace('shadow: files systemd himmelblau',
+                                                              'shadow: files systemd # local'))
+            self.restore()
+            self.assertIn('shadow: files systemd himmelblau # local\n', m.NSSWITCH.read_text())
+            self.assertEqual(m.nss_issues(), [])
+            m.NSSWITCH.unlink()
+            self.assertIn('is missing', self.restore())
+            m.NSSWITCH.symlink_to(self.base / 'elsewhere')
+            self.assertIn('could not restore', self.restore())
+        with patch.object(m.os, 'geteuid', return_value=1000):
+            with self.assertRaisesRegex(m.Error, 'Run this command as root'): m.main(['restore-nss'])
 
     def missing_pam_root(self):
         self.setup()
