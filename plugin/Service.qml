@@ -831,6 +831,7 @@ Item {
         onSubmitPassword: function(password) { root.submitPassword(password) }
         onCancelRequested: root.cancelPasswordAttempt()
         warningMessage: root.lockWarning
+        workPin: root.passwordPamConfigured
         onRecoveryRequested: root.beginPinRecovery()
         onClearFailureRequested: root.failureMessage = ""
         onWakeRequested: root.runWake()
@@ -867,6 +868,7 @@ Item {
       failureMessage: ""
       failedAttempts: 0
       inputEnabled: false
+      workPin: root.passwordPamConfigured
       loadBackground: root.previewVisible
       passwordText: ""
     }

@@ -33,7 +33,9 @@ Item {
   property bool syncingPasswordText: false
   property bool viewReady: false
 
-  readonly property string placeholderText: Commons.I18n.t("lock.enterPassword")
+  // The companion's lock service is set up (Service.qml): the field takes the work PIN.
+  property bool workPin: false
+  readonly property string placeholderText: workPin ? "Enter work PIN" : Commons.I18n.t("lock.enterPassword")
   readonly property int fieldWidth: 381
   readonly property int fieldHeight: 67
   readonly property int outlineThickness: 3

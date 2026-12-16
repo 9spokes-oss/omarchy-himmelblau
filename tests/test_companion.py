@@ -960,7 +960,7 @@ class CompanionTest(unittest.TestCase):
         self.assertEqual(ran, [])
         self.assertIn('Setup is done for alice@example.com', self.output.getvalue())
         m.RECOVERY_ACCOUNT.write_bytes(b'alice@example.com\nalice\n1000\n')
-        account = SimpleNamespace(pw_name='alice@example.com')
+        account = SimpleNamespace(pw_name='alice')  # Himmelblau's short name.
         with patch.object(m, 'canonical_user', return_value=(account, self.base)), \
              patch.object(m, 'user_environment', return_value={}), \
              patch.object(m, 'native_plugins', return_value=[]), \
@@ -968,7 +968,7 @@ class CompanionTest(unittest.TestCase):
             m.onboard()
         self.assertEqual(ran, [['/usr/bin/omarchy', 'plugin', 'add', m.PLUGIN_URL, '--enable']])
         status.assert_called_once_with()
-        self.assertIn('Log out and back in as alice@example.com', self.output.getvalue())
+        self.assertIn('Log out and sign back in as alice@example.com', self.output.getvalue())
 
     def test_onboard_and_prepare_refuse_the_wrong_privilege(self):
         with patch.object(m.os, 'geteuid', return_value=0), patch.object(m, 'onboard_system') as action:

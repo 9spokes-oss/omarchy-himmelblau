@@ -1942,7 +1942,7 @@ def onboard():
               'at the login screen, and run omarchy-himmelblau onboard there. To check the '
               'setup first: sudo omarchy-himmelblau doctor')
         return
-    onboard_plugin()
+    onboard_plugin(upn)
 
 
 def onboard_system():
@@ -1954,8 +1954,9 @@ def onboard_system():
     admin = confirm(f'Let {upn} use sudo with its PIN or password?')
     env = {**COMMAND_ENV, 'TERM': os.environ.get('TERM', 'dumb')}
     print(f'\n1. Set domain = {domain} in {CONFIG} and start himmelblaud.'
-          f'\n2. Sign in as {upn} once: complete MFA and set a Hello PIN. This can register '
-          'this computer as a device in your tenant.'
+          f'\n2. Sign in as {upn} once: with its Hello PIN if this computer has one, otherwise '
+          'with its password and MFA, then set a PIN. A first sign-in can register this '
+          'computer as a device in your tenant.'
           f'\n3. Run setup for {upn}{" as an administrator" if admin else ""}: the login '
           'screen and lock accept the work account, and autologin ends.')
     if not confirm('Start?'):
@@ -1978,8 +1979,8 @@ def onboard_system():
           'the lock plugin.')
 
 
-def onboard_plugin():
-    account, home = canonical_user()
+def onboard_plugin(upn):
+    _, home = canonical_user()
     env = {**user_environment(), 'TERM': os.environ.get('TERM', 'dumb')}
     plugin = manifest('fixed-plugin')['id']
     ours = [entry for entry in native_plugins() if entry['id'] == plugin]
@@ -2004,7 +2005,7 @@ def onboard_plugin():
                                      'companion upgrades?'):
         step(['/usr/bin/omarchy', 'hook', 'install', 'post-update', str(POST_UPDATE_HOOK)], env,
              'Installing the hook failed')
-    print(f'\nDone. Log out and back in as {account.pw_name} before relying on the lock.')
+    print(f'\nDone. Log out and sign back in as {upn} before relying on the lock.')
 
 
 def main(argv=None):
