@@ -84,6 +84,7 @@ ExecStart={GREETD_EXEC}
 # Omarchy's omarchy-settings copies its own nsswitch.conf over this one on every install
 # or upgrade, dropping the himmelblau sources the himmelblau package added.
 NSSWITCH = Path('/etc/nsswitch.conf')
+NSS_MODULE = Path('/usr/lib/libnss_himmelblau.so.2')
 NSS_DATABASES = ('passwd', 'group', 'shadow')
 SERVICES = ('himmelblaud.service', 'himmelblaud-tasks.service')
 SUDOERS = Path('/etc/sudoers.d/90-himmelblau-user')
@@ -1125,8 +1126,48 @@ def nss_issues():
         return []
     return [f'{NSSWITCH} has no himmelblau source for {", ".join(missing)}, so Entra accounts '
             'cannot sign in. An omarchy-settings install or upgrade replaces it with Omarchy\'s '
-            'own: add himmelblau after systemd on its passwd, group and shadow lines, then run '
-            'doctor']
+            'own: run sudo omarchy-himmelblau restore-nss, then doctor']
+
+
+def with_himmelblau_nss(data):
+    """nsswitch.conf with himmelblau last on its passwd, group and shadow lines, as the
+    himmelblau package adds it; unchanged when every one has it."""
+    lines = data.decode().splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        body, hash_sign, comment = line.rstrip('\n').partition('#')
+        database, colon, sources = body.partition(':')
+        if not colon or database.strip() not in NSS_DATABASES or 'himmelblau' in sources.split():
+            continue
+        lines[index] = (f'{body.rstrip()} himmelblau' + (f' {hash_sign}{comment}' if hash_sign else '')
+                        + ('\n' if line.endswith('\n') else ''))
+    return ''.join(lines).encode()
+
+
+def restore_nss():
+    """Run by pacman after omarchy-settings or the companion changes: omarchy-settings
+    copies Omarchy's nsswitch.conf over /etc/nsswitch.conf, which drops the himmelblau
+    sources and with them every Entra account. Puts them back while Himmelblau's NSS
+    module is installed. Never fails the transaction."""
+    def say(message):
+        print(f'omarchy-himmelblau: {message}')
+    try:
+        if not NSS_MODULE.exists():
+            return  # The himmelblau package is gone; nothing would answer.
+        before = read(NSSWITCH)
+        if before is None:
+            say(f'{NSSWITCH} is missing; Entra accounts cannot sign in')
+            return
+        after = with_himmelblau_nss(before)
+        if after == before:
+            return
+        metadata = NSSWITCH.stat()
+        atomic(NSSWITCH, after, stat.S_IMODE(metadata.st_mode), metadata.st_uid, metadata.st_gid)
+        say(f'put himmelblau back on the passwd, group and shadow lines of {NSSWITCH}')
+        for issue in nss_issues():
+            say(issue)
+    except Exception as error:  # Like the upgrade notice, never fail the package transaction.
+        say(f'could not restore {NSSWITCH} ({error}); add himmelblau to its passwd, group '
+            'and shadow lines by hand, then run sudo omarchy-himmelblau doctor')
 
 
 def service_issues():
@@ -1868,6 +1909,8 @@ def main(argv=None):
         sub.add_parser(command)
     sub.add_parser('upgrade', help='move an older release\'s setup to this release (root)')
     sub.add_parser('upgrade-notice', help='print the step a package change left (root, pacman hook)')
+    sub.add_parser('restore-nss', help='put himmelblau back in nsswitch.conf after omarchy-settings '
+                   'replaces it (root, pacman hook)')
     check_parser = sub.add_parser('check-plugin',
                                   help='exit 0 when a directory holds this release\'s plugin (user)')
     check_parser.add_argument('directory')
@@ -1908,6 +1951,8 @@ def main(argv=None):
             upgrade()
         elif args.command == 'upgrade-notice':
             upgrade_notice()
+        elif args.command == 'restore-nss':
+            restore_nss()
         elif args.command == 'rollback':
             rollback(args.recovery_only)
         elif args.command == 'recover':

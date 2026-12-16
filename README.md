@@ -125,9 +125,11 @@ screen sees that name. `rollback` leaves the file; delete the directory to forge
 
 Omarchy's `omarchy-settings` package replaces `/etc/nsswitch.conf` with its own copy
 on every install or upgrade, which drops Himmelblau's entries; Entra accounts then
-can't sign in. `setup` refuses without `himmelblau` on the `passwd`, `group` and
-`shadow` lines, and `doctor` reports a reset. After an `omarchy-settings` update, add
-`himmelblau` after `systemd` on those three lines again, then run `doctor`.
+can't sign in or unlock. A pacman hook puts `himmelblau` back on the `passwd`, `group`
+and `shadow` lines after every `omarchy-settings` or companion install or upgrade,
+while Himmelblau's NSS module is installed. It changes nothing else in the file.
+`setup` refuses without those entries and `doctor` reports them missing; run
+`sudo omarchy-himmelblau restore-nss` to put them back by hand.
 
 ### Himmelblau daemons
 

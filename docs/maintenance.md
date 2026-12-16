@@ -41,8 +41,9 @@ What 4.6 changed and what carried over:
   typed beforehand, as a held message does. `assets/login-last-user.patch`, the
   companion's own, then prefills the account the last successful sign-in used.
 - **nsswitch.** Reinstalling `omarchy-settings` copies Omarchy's own
-  `/etc/nsswitch.conf` over Himmelblau's entries. `setup` refuses and `doctor`
-  reports it.
+  `/etc/nsswitch.conf` over Himmelblau's entries. The `restore-nss` pacman hook puts
+  them back after the transaction; `setup` refuses and `doctor` reports it if they
+  are still missing.
 - **The lock clone** is regenerated from v4.6.0's `shell/plugins/lock`
   (`1b37ae97a9c2f52ed8ad156182f6b6505175d10e`, the same tree as the tag): Omarchy's
   `pam-conversation` change first (its commit `86340095b`), then the clone's own
@@ -168,6 +169,11 @@ user's configuration, and a plugin that changed its own update path would be sur
   runs `omarchy-himmelblau upgrade-notice` after the companion is installed or
   upgraded. It is read-only, takes no lock and never fails the transaction. It prints
   the step left, if any: `upgrade`, `rollback` then `setup`, or `recover`.
+- A second PostTransaction hook (`omarchy-himmelblau-nss.hook`) runs
+  `omarchy-himmelblau restore-nss` after `omarchy-settings` or the companion is
+  installed or upgraded. While `/usr/lib/libnss_himmelblau.so.2` exists, it appends
+  `himmelblau` to any `passwd`, `group` or `shadow` line without it, as the himmelblau
+  package's install script does, and says so. It never fails the transaction.
 - The post-update hook sends a desktop notification for anything it couldn't do.
 - `status` says "Root upgrade pending" when the lock PAM service is an older listed
   release's. The lock screen's existing setup warning then points to `status`. This
