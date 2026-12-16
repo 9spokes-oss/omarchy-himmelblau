@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 VERSION = '0.7.2'
 ASSETS = Path('/usr/share/omarchy-himmelblau')
@@ -98,6 +99,10 @@ CONFIG_LAYERS = (Path('/usr/lib/himmelblau/himmelblau.conf'), Path('/run/himmelb
 SERVER_CONFIG = Path('/var/cache/himmelblaud/himmelblau.conf')
 CACHE_ALIAS = Path('/var/cache/himmelblaud')
 CACHE_TARGET = Path('/var/cache/private/himmelblaud')
+SOCKET = Path('/run/himmelblaud/socket')
+SELF = '/usr/bin/omarchy-himmelblau'
+PLUGIN_URL = 'https://github.com/9spokes-oss/omarchy-himmelblau.git'
+POST_UPDATE_HOOK = Path('/usr/share/omarchy-himmelblau/post-update/omarchy-himmelblau')
 
 
 class Error(RuntimeError):
@@ -805,6 +810,49 @@ def policy(enable):
     transact('policy', state, [(CONFIG, after, 0o644, *owner())], verify=verify_root,
              expected=seen)
     print(f'Set apply_policy = {str(enable).lower()}.')
+
+
+def with_domain(data, domain):
+    """himmelblau.conf with domain set in [global]; unchanged when it already is."""
+    text = (data or b'').decode()
+    entries = list(ini_lines(text))
+    if any(section == 'global' and key == 'domain' for _, section, key, _ in entries):
+        return data
+    headers = [index for index, section, key, _ in entries if key is None and section == 'global']
+    if len(headers) > 1:
+        raise Error('Duplicate global configuration section')
+    if not headers:
+        return (text.rstrip() + f'\n\n[global]\ndomain = {domain}\n').lstrip('\n').encode()
+    lines = text.splitlines(keepends=True)
+    lines.insert(headers[0] + 1, f'domain = {domain}\n')
+    return ''.join(lines).encode()
+
+
+def prepare(domain, user):
+    """The steps before the first sign-in: set domain and start Himmelblau's daemons."""
+    domain, user = identity(domain, user)
+    check_state_directory()
+    if read(STATE) is not None:
+        raise Error('Already set up; prepare runs only before setup')
+    for issue in nss_issues():
+        raise Error(issue)
+    # The same configuration checks setup makes, so a conflict stops before the sign-in.
+    configuration_scope(domain, user)
+    before = read(CONFIG)
+    after = with_domain(before, domain)
+    if after != before:
+        atomic(CONFIG, after, 0o644, *owner())
+        print(f'Set domain = {domain} in {CONFIG}.')
+    run(['/usr/bin/systemctl', 'enable', *SERVICES], timeout=60)
+    run(['/usr/bin/systemctl', 'restart' if after != before else 'start', *SERVICES],
+        timeout=120)
+    for _ in range(30):
+        if SOCKET.is_socket():
+            break
+        time.sleep(1)
+    else:
+        raise Error('himmelblaud did not open its socket in 30 s; see journalctl -u himmelblaud')
+    print('himmelblaud and himmelblaud-tasks are enabled and running.')
 
 
 def stock_pam():
@@ -1893,6 +1941,114 @@ def locker_preflight():
     plugin_status(quiet=True, allow_older=True)
 
 
+def terminal():
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def ask(prompt):
+    try:
+        return input(prompt).strip()
+    except EOFError:
+        raise Error('Stopped: no answer') from None
+
+
+def confirm(prompt):
+    return ask(f'{prompt} [y/N] ').lower() in ('y', 'yes')
+
+
+def interactive(argv, env):
+    """Run a command on this terminal, so the user answers its prompts (sudo, MFA, PIN)."""
+    print(f'\n$ {" ".join(argv)}', flush=True)
+    return subprocess.run(argv, env=env, cwd='/', check=False).returncode == 0
+
+
+def step(argv, env, failure):
+    if not interactive(argv, env):
+        raise Error(f'{failure}. Nothing after it ran; run omarchy-himmelblau onboard again '
+                    'to retry.')
+
+
+def onboard():
+    """Guide the README's setup steps; every root step goes through sudo, which asks."""
+    user_required()
+    if not terminal():
+        raise Error('Run onboard in a terminal: it asks questions, and sudo asks for a password')
+    recorded = read(RECOVERY_ACCOUNT)
+    if recorded is None:
+        onboard_system()
+        return
+    upn, _, uid = recorded.decode('ascii').splitlines()[:3]
+    if int(uid) != os.getuid():
+        print(f'Setup is done for {upn}. Reboot if you have not since setup, sign in as {upn} '
+              'at the login screen, and run omarchy-himmelblau onboard there. To check the '
+              'setup first: sudo omarchy-himmelblau doctor')
+        return
+    onboard_plugin(upn)
+
+
+def onboard_system():
+    local = pwd.getpwuid(os.getuid()).pw_name
+    print('This sets up Entra ID sign-in on this computer for one work account, in three '
+          'steps. Each root step runs through sudo, which asks for your password.')
+    upn = ask('Work account, for example alice@example.com: ')
+    domain, upn = identity(upn.rpartition('@')[2], upn)
+    admin = confirm(f'Let {upn} use sudo with its PIN or password?')
+    env = {**COMMAND_ENV, 'TERM': os.environ.get('TERM', 'dumb')}
+    print(f'\n1. Set domain = {domain} in {CONFIG} and start himmelblaud.'
+          f'\n2. Sign in as {upn} once: with its Hello PIN if this computer has one, otherwise '
+          'with its password and MFA, then set a PIN. A first sign-in can register this '
+          'computer as a device in your tenant.'
+          f'\n3. Run setup for {upn}{" as an administrator" if admin else ""}: the login '
+          'screen and lock accept the work account, and autologin ends.')
+    if not confirm('Start?'):
+        print('Nothing changed.')
+        return
+    step(['/usr/bin/sudo', SELF, 'prepare', '--domain', domain, '--user', upn], env,
+         'Step 1 failed')
+    step(['/usr/bin/aad-tool', 'auth-test', '--name', upn], env,
+         'The first sign-in did not succeed')
+    print(f'\nSetup writes the files the README lists and points greetd at the companion\'s '
+          f'login screen. After a reboot nobody is signed in at boot: {local} signs in with '
+          f'its name and password, {upn} with its PIN. rollback undoes it.')
+    if not confirm('Run setup?'):
+        print('Stopped before setup. Run omarchy-himmelblau onboard again to continue.')
+        return
+    step(['/usr/bin/sudo', SELF, 'setup', '--domain', domain, '--user', upn,
+          *(['--admin'] if admin else [])], env, 'Setup refused or failed')
+    step(['/usr/bin/sudo', SELF, 'doctor'], env, 'doctor found a problem')
+    print(f'\nDone. Reboot, sign in as {upn}, and run omarchy-himmelblau onboard there to add '
+          'the lock plugin.')
+
+
+def onboard_plugin(upn):
+    _, home = canonical_user()
+    env = {**user_environment(), 'TERM': os.environ.get('TERM', 'dumb')}
+    plugin = manifest('fixed-plugin')['id']
+    ours = [entry for entry in native_plugins() if entry['id'] == plugin]
+    if not ours:
+        print(f'Adding the lock plugin from {PLUGIN_URL}. Read the trust prompt before you '
+              'accept it.')
+        step(['/usr/bin/omarchy', 'plugin', 'add', PLUGIN_URL, '--enable'], env,
+             'Adding the plugin failed or was declined')
+    elif not ours[0]['enabled']:
+        step(['/usr/bin/omarchy', 'plugin', 'enable', plugin], env, 'Enabling the plugin failed')
+    # The running shell records the enable (and turns omarchy.lock off) a moment later.
+    for attempt in range(5):
+        try:
+            plugin_status()
+            break
+        except Error:
+            if attempt == 4:
+                raise
+            time.sleep(1)
+    hook = home / '.config/omarchy/hooks/post-update.d' / POST_UPDATE_HOOK.name
+    if not hook.exists() and confirm('Install the omarchy update hook that finishes '
+                                     'companion upgrades?'):
+        step(['/usr/bin/omarchy', 'hook', 'install', 'post-update', str(POST_UPDATE_HOOK)], env,
+             'Installing the hook failed')
+    print(f'\nDone. Log out and sign back in as {upn} before relying on the lock.')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--development', action='store_true',
@@ -1904,6 +2060,11 @@ def main(argv=None):
     setup_parser.add_argument('--user', required=True)
     setup_parser.add_argument('--admin', action='store_true',
                               help='allow the account to use sudo with its password or PIN')
+    sub.add_parser('onboard', help='walk through setup and the lock plugin (desktop user)')
+    prepare_parser = sub.add_parser('prepare', help='set domain and start himmelblaud before '
+                                    'the first sign-in (root)')
+    prepare_parser.add_argument('--domain', required=True)
+    prepare_parser.add_argument('--user', required=True)
     # status is the same check as plugin-status; existing post-update hooks call it.
     for command in ('doctor', 'status', 'repair', 'plugin-status', 'locker-preflight'):
         sub.add_parser(command)
@@ -1937,12 +2098,16 @@ def main(argv=None):
     elif args.command == 'check-plugin':
         user_required()
         check_plugin(args.directory)
+    elif args.command == 'onboard':
+        onboard()
     else:
         root_required()
         if args.command == 'doctor':
             doctor()
         elif args.command == 'setup':
             setup(args.domain, args.user, args.admin)
+        elif args.command == 'prepare':
+            prepare(args.domain, args.user)
         elif args.command == 'policy':
             policy(args.policy_enabled)
         elif args.command == 'repair':

@@ -291,16 +291,25 @@
    function startFingerprint() {
      if (!lockRequested || !sessionLock.secure || !fingerprintConfigured || fingerprintPaused) return
      if (fingerprintPam.active || fingerprintAuthenticating) return
-@@ -650,6 +830,8 @@
+@@ -650,6 +830,9 @@
          onPasswordTextEdited: function(password) { root.enteredPassword = password }
          onSubmitPassword: function(password) { root.submitPassword(password) }
          onCancelRequested: root.cancelPasswordAttempt()
 +        warningMessage: root.lockWarning
++        workPin: root.passwordPamConfigured
 +        onRecoveryRequested: root.beginPinRecovery()
          onClearFailureRequested: root.failureMessage = ""
          onWakeRequested: root.runWake()
        }
-@@ -698,7 +880,7 @@
+@@ -685,6 +868,7 @@
+       failureMessage: ""
+       failedAttempts: 0
+       inputEnabled: false
++      workPin: root.passwordPamConfigured
+       loadBackground: root.previewVisible
+       passwordText: ""
+     }
+@@ -698,7 +882,7 @@
  
    PamContext {
      id: passwordPam
@@ -309,7 +318,7 @@
      user: root.userName
  
      onPamMessage: root.handlePasswordMessage()
-@@ -897,7 +1079,7 @@
+@@ -897,7 +1081,7 @@
    Process {
      id: posterProc
      property string sourcePath: ""
@@ -318,7 +327,7 @@
      stdout: StdioCollector { id: posterOutput; waitForEnd: true }
      onExited: function(exitCode) {
        if (sourcePath !== root.backgroundPath) {
-@@ -1041,14 +1223,55 @@
+@@ -1041,14 +1225,55 @@
      }
    }
  
@@ -375,7 +384,7 @@
      watchChanges: true
      printErrors: false
      onLoaded: root.passwordPamConfigured = true
-@@ -1056,10 +1279,50 @@
+@@ -1056,10 +1281,50 @@
      onFileChanged: reload()
    }
  
@@ -428,7 +437,7 @@
  
      strandedLock = false
      strandedLockResolved = false
-@@ -1078,7 +1341,10 @@
+@@ -1078,7 +1343,10 @@
      target: "lock"
  
      function lock(): string {
@@ -440,7 +449,7 @@
        // omarchy-system-sleep-lock asks for the lock before every suspend.
        if (root.currentlyLocked()) root.noteSleepRequested()
        if (!root.currentlyLocked() && !root.beginLock()) return "failed"
-@@ -1104,9 +1370,14 @@
+@@ -1104,9 +1372,14 @@
          secure: sessionLock.secure,
          realScreens: root.realScreenCount(),
          passwordPam: root.passwordPamConfigured,

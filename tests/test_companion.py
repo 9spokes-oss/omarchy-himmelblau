@@ -857,6 +857,129 @@ class CompanionTest(unittest.TestCase):
             with self.assertRaises(m.Error): m.main(['policy', '--enable'])
             action.assert_not_called()
 
+    def prepare_commands(self):
+        """Record the systemctl calls prepare makes; the socket is up at once."""
+        calls = []
+        inner = m.subprocess.run
+        def command(argv, **kw):
+            if argv[:2] == ['/usr/bin/systemctl', 'enable'] or argv[1:2] in (['start'], ['restart']):
+                self.assertEqual(kw['env'], m.COMMAND_ENV)
+                calls.append(argv[1]); return SimpleNamespace(stdout='')
+            return inner(argv, **kw)
+        for patcher in (patch.object(m.subprocess, 'run', command),
+                        patch.object(m, 'SOCKET', SimpleNamespace(is_socket=lambda: True))):
+            patcher.start(); self.addCleanup(patcher.stop)
+        return calls
+
+    def test_prepare_sets_domain_starts_daemons_and_setup_follows(self):
+        calls = self.prepare_commands()
+        m.prepare('Example.com', 'alice@example.com')
+        prepared = m.CONFIG.read_bytes()
+        self.assertEqual(prepared, b'# operator comment\n[global]\ndomain = example.com\n'
+                         b'connection_timeout = 17\n\n[example.com]\ncustom = untouched\n')
+        self.assertEqual(stat.S_IMODE(m.CONFIG.stat().st_mode), 0o644)
+        self.assertEqual(calls, ['enable', 'restart'])
+        m.prepare('example.com', 'alice@example.com')
+        self.assertEqual(m.CONFIG.read_bytes(), prepared)
+        self.assertEqual(calls[2:], ['enable', 'start'])
+        self.setup()
+        self.assertEqual(m.CONFIG.read_bytes().count(b'domain = example.com'), 1)
+        with self.assertRaisesRegex(m.Error, 'only before setup'):
+            m.prepare('example.com', 'alice@example.com')
+        m.rollback()
+        # As on the manual path: rollback returns to the configuration setup found.
+        self.assertEqual(m.CONFIG.read_bytes(), prepared)
+
+    def test_prepare_adds_a_global_section_and_refuses_conflicts_untouched(self):
+        calls = self.prepare_commands()
+        m.CONFIG.write_text('[example.com]\ncustom = untouched\n')
+        m.prepare('example.com', 'alice@example.com')
+        self.assertEqual(m.CONFIG.read_text(),
+                         '[example.com]\ncustom = untouched\n\n[global]\ndomain = example.com\n')
+        for text, error in (('[global]\ndomain = other.com\n', 'conflicting domain'),
+                            ('[global]\npam_allow_groups = bob@example.com\n', 'conflicting pam_allow_groups'),
+                            ('[global]\n[global]\n', 'Duplicate global')):
+            calls.clear(); m.CONFIG.write_text(text)
+            with self.assertRaisesRegex(m.Error, error):
+                m.prepare('example.com', 'alice@example.com')
+            self.assertEqual((m.CONFIG.read_text(), calls), (text, []))
+        m.CONFIG.write_text('[global]\n')
+        m.NSSWITCH.write_text(NSSWITCH_OMARCHY)
+        with self.assertRaisesRegex(m.Error, 'himmelblau'):
+            m.prepare('example.com', 'alice@example.com')
+        self.assertEqual((m.CONFIG.read_text(), calls), ('[global]\n', []))
+        with self.assertRaisesRegex(m.Error, 'UPN'):
+            m.prepare('example.com', 'alice@other.com')
+
+    def onboard_run(self, answers, results=None):
+        """onboard with these answers; returns the commands it ran on the terminal."""
+        ran = []
+        results = iter(results or [])
+        def interactive(argv, env):
+            ran.append(argv); return next(results, True)
+        for patcher in (patch.object(m, 'terminal', return_value=True),
+                        patch.object(m, 'interactive', interactive),
+                        patch('builtins.input', side_effect=answers),
+                        patch.object(m.os, 'geteuid', return_value=1000),
+                        patch.object(m.os, 'getuid', return_value=1000),
+                        patch.object(m.pwd, 'getpwuid', return_value=SimpleNamespace(pw_name='omarchy'))):
+            patcher.start(); self.addCleanup(patcher.stop)
+        return ran
+
+    def test_onboard_runs_the_readme_steps_in_order(self):
+        ran = self.onboard_run(['alice@Example.com', 'y', 'y', 'y'])
+        m.onboard()
+        self.assertEqual(ran, [
+            ['/usr/bin/sudo', m.SELF, 'prepare', '--domain', 'example.com', '--user', 'alice@example.com'],
+            ['/usr/bin/aad-tool', 'auth-test', '--name', 'alice@example.com'],
+            ['/usr/bin/sudo', m.SELF, 'setup', '--domain', 'example.com', '--user', 'alice@example.com', '--admin'],
+            ['/usr/bin/sudo', m.SELF, 'doctor']])
+        self.assertIn('Reboot, sign in as alice@example.com', self.output.getvalue())
+
+    def test_onboard_changes_nothing_when_declined_and_stops_at_a_failure(self):
+        ran = self.onboard_run(['alice@example.com', 'n', 'n'])
+        m.onboard()
+        self.assertEqual(ran, [])
+        self.assertIn('Nothing changed', self.output.getvalue())
+        with patch('builtins.input', side_effect=['alice@example.com', 'n', 'y']):
+            with patch.object(m, 'interactive', side_effect=lambda argv, env: ran.append(argv) or argv[1] != 'auth-test'):
+                with self.assertRaisesRegex(m.Error, 'first sign-in did not succeed'):
+                    m.onboard()
+        self.assertEqual([argv[1] for argv in ran], ['/usr/bin/omarchy-himmelblau', 'auth-test'])
+        with patch('builtins.input', side_effect=['alice']):
+            with self.assertRaisesRegex(m.Error, 'domain'):
+                m.onboard()
+        with patch.object(m, 'terminal', return_value=False):
+            with self.assertRaisesRegex(m.Error, 'in a terminal'):
+                m.onboard()
+
+    def test_onboard_after_setup_adds_the_plugin_as_the_work_account(self):
+        ran = self.onboard_run(['n'])
+        m.RECOVERY_ACCOUNT.write_bytes(b'alice@example.com\nalice\n123456\n')
+        m.onboard()
+        self.assertEqual(ran, [])
+        self.assertIn('Setup is done for alice@example.com', self.output.getvalue())
+        m.RECOVERY_ACCOUNT.write_bytes(b'alice@example.com\nalice\n1000\n')
+        account = SimpleNamespace(pw_name='alice')  # Himmelblau's short name.
+        with patch.object(m, 'canonical_user', return_value=(account, self.base)), \
+             patch.object(m, 'user_environment', return_value={}), \
+             patch.object(m, 'native_plugins', return_value=[]), \
+             patch.object(m, 'plugin_status') as status:
+            m.onboard()
+        self.assertEqual(ran, [['/usr/bin/omarchy', 'plugin', 'add', m.PLUGIN_URL, '--enable']])
+        status.assert_called_once_with()
+        self.assertIn('Log out and sign back in as alice@example.com', self.output.getvalue())
+
+    def test_onboard_and_prepare_refuse_the_wrong_privilege(self):
+        with patch.object(m.os, 'geteuid', return_value=0), patch.object(m, 'onboard_system') as action:
+            with self.assertRaisesRegex(m.Error, 'not root'):
+                m.main(['onboard'])
+            action.assert_not_called()
+        with patch.object(m.os, 'geteuid', return_value=1000), patch.object(m, 'prepare') as action:
+            with self.assertRaisesRegex(m.Error, 'as root'):
+                m.main(['prepare', '--domain', 'example.com', '--user', 'alice@example.com'])
+            action.assert_not_called()
+
     def test_setup_preserves_unrelated_settings_and_rollback(self):
         self.setup()
         self.assertIn(b'connection_timeout = 17', m.CONFIG.read_bytes())

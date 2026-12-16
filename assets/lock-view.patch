@@ -9,7 +9,18 @@
    property string failureMessage: ""
    property int failedAttempts: 0
    property bool inputEnabled: true
-@@ -59,6 +61,7 @@
+@@ -31,7 +33,9 @@
+   property bool syncingPasswordText: false
+   property bool viewReady: false
+ 
+-  readonly property string placeholderText: Commons.I18n.t("lock.enterPassword")
++  // The companion's lock service is set up (Service.qml): the field takes the work PIN.
++  property bool workPin: false
++  readonly property string placeholderText: workPin ? "Enter work PIN" : Commons.I18n.t("lock.enterPassword")
+   readonly property int fieldWidth: 381
+   readonly property int fieldHeight: 67
+   readonly property int outlineThickness: 3
+@@ -59,6 +63,7 @@
  
    signal submitPassword(string password)
    signal cancelRequested()
@@ -17,7 +28,7 @@
    signal passwordTextEdited(string password)
    signal clearFailureRequested()
    signal wakeRequested()
-@@ -248,7 +251,11 @@
+@@ -248,7 +253,11 @@
              event.accepted = true
              return
            }
@@ -30,7 +41,7 @@
              root.cancelRequested()
              event.accepted = true
            } else if (event.key === Qt.Key_Escape || (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U)) {
-@@ -316,6 +323,7 @@
+@@ -316,6 +325,7 @@
      // What PAM said without asking: touch your key, the number to match on
      // your phone, why it refused.
      Text {
@@ -38,7 +49,7 @@
        objectName: "conversationMessage"
        textFormat: Text.PlainText
        anchors.top: fingerprintUnavailableNotice.visible ? fingerprintUnavailableNotice.bottom : inputField.bottom
-@@ -332,5 +340,40 @@
+@@ -332,5 +342,40 @@
        elide: Text.ElideRight
        horizontalAlignment: Text.AlignHCenter
      }
