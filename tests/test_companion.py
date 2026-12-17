@@ -589,14 +589,22 @@ class CompanionTest(unittest.TestCase):
         self.assertEqual(calls, [self.base, self.base])
 
     def fixed_plugin_fixture(self):
+        """The package's plugin tree (owned by this test's user, standing in for root) and the
+        desktop user's link to it."""
         self.setup()
-        home = self.base / 'desktop'; home.mkdir(mode=0o700)
-        directory = home / '.config/omarchy/plugins/9spokes.himmelblau-lock'
-        directory.mkdir(parents=True)
-        shutil.copytree(ROOT / 'plugin', directory / 'plugin')
-        shutil.copy2(ROOT / 'manifest.json', directory / 'manifest.json')
-        for path in directory.rglob('*'):
+        packaged = self.base / 'share/lock-plugin'
+        (packaged / 'plugin').mkdir(parents=True)
+        for name in m.manifest('fixed-plugin')['files']:
+            shutil.copy2(ROOT / name, packaged / name)
+        for path in [packaged.parent, *packaged.rglob('*'), packaged]:
             path.chmod(0o755 if path.is_dir() or path.name == 'poster.sh' else 0o644)
+        for patcher in (patch.object(m, 'PACKAGED_PLUGIN', packaged),
+                        patch.object(m, 'ROOT_UID', os.getuid())):
+            patcher.start(); self.addCleanup(patcher.stop)
+        home = self.base / 'desktop'; home.mkdir(mode=0o700)
+        link = home / '.config/omarchy/plugins/9spokes.himmelblau-lock'
+        link.parent.mkdir(parents=True)
+        link.symlink_to(packaged)
         for name, fixture in [('FingerprintModel.js','FingerprintModel.js'), ('poster.sh','poster.sh'), ('manifest.json','lock-manifest.json')]:
             (m.LOCK.parent / name).write_bytes((ROOT / 'tests/fixtures' / fixture).read_bytes())
             (m.LOCK.parent / name).chmod(0o644)
@@ -605,10 +613,10 @@ class CompanionTest(unittest.TestCase):
         canonical.start(); self.addCleanup(canonical.stop)
         listing = [{'id':'omarchy.lock','firstParty':True,'enabled':True,'clonedFrom':''},
                    {'id':'9spokes.himmelblau-lock','firstParty':False,'enabled':False,'clonedFrom':'omarchy.lock'}]
-        return directory, listing
+        return packaged, link, listing
 
     def test_fixed_plugin_status_and_prerequisites_are_fail_closed(self):
-        directory, listing = self.fixed_plugin_fixture()
+        packaged, link, listing = self.fixed_plugin_fixture()
         listing[0]['enabled'] = False; listing[1]['enabled'] = True
         with patch.object(m, 'lock_prerequisites'), patch.object(m, 'native_plugins', return_value=listing):
             status = lambda: m.main(['status'])
@@ -617,13 +625,14 @@ class CompanionTest(unittest.TestCase):
             for action in (m.plugin_status, m.locker_preflight, status):
                 with self.assertRaises(m.Error): action()
             listing.pop()
-            service = directory / 'plugin/Service.qml'; service.write_bytes(service.read_bytes()+b'// drift\n')
-            with self.assertRaisesRegex(m.Error, 'differs from every companion release'): m.plugin_status()
+            service = packaged / 'plugin/Service.qml'; service.write_bytes(service.read_bytes()+b'// drift\n')
+            for action in (m.plugin_status, m.locker_preflight):
+                with self.assertRaisesRegex(m.Error, 'differs from this release'): action()
         m.PAM.unlink()
         with self.assertRaisesRegex(m.Error, 'Dedicated lock PAM is missing'): m.lock_prerequisites()
 
     def test_locker_preflight_ignores_stock_pam_drift(self):
-        directory, listing = self.fixed_plugin_fixture()
+        packaged, link, listing = self.fixed_plugin_fixture()
         listing[0]['enabled'] = False
         listing[1]['enabled'] = True
         m.STOCK_PAM.write_bytes(b'# updated by Omarchy\n')
@@ -640,44 +649,46 @@ class CompanionTest(unittest.TestCase):
             with self.assertRaises(m.Error):
                 m.locker_preflight()
 
-    def test_older_plugin_releases_still_pass_preflight_but_must_be_updated(self):
-        directory, listing = self.fixed_plugin_fixture()
-        listing[0]['enabled'] = False; listing[1]['enabled'] = True
-        service = directory / 'plugin/Service.qml'
-        original = service.read_bytes()
-        current = m.manifest('fixed-plugin')
-        releases = {}
-        for version in ('0.0.7', '0.0.8'):
-            data = original + f'// release {version}\n'.encode()
-            releases[version] = {'lock-pam': 'b' * 64,
-                                 'plugin-files': dict(current['files'], **{'plugin/Service.qml': m.digest(data)})}
-        manifest = m.manifest
-        with patch.object(m, 'manifest', lambda name: releases if name == 'releases' else manifest(name)), \
-                patch.object(m, 'lock_prerequisites'), patch.object(m, 'native_plugins', return_value=listing), \
-                patch.object(m.subprocess, 'run') as run:
-            for version in releases:
-                with self.subTest(version):
-                    service.write_bytes(original + f'// release {version}\n'.encode())
-                    m.locker_preflight()
-                    m.main(['locker-preflight'])
-                    needs = f'{version} needs updating to {current["version"]}'
-                    for action in (m.plugin_status, lambda: m.main(['status'])):
-                        with self.assertRaisesRegex(m.Error, needs): action()
-            run.assert_not_called()
-            # No release: refused everywhere, the preflight included.
-            service.write_bytes(original + b'// drift\n')
-            for action in (m.locker_preflight, m.plugin_status):
-                with self.assertRaisesRegex(m.Error, 'differs from every companion release'): action()
+    def test_the_plugin_must_be_a_link_to_the_packaged_plugin(self):
+        packaged, link, listing = self.fixed_plugin_fixture()
+        m.fixed_plugin_files()
+        link.unlink()
+        with self.assertRaisesRegex(m.Error, 'not installed: run omarchy-himmelblau onboard'):
+            m.fixed_plugin_files()
+        shutil.copytree(packaged, link)  # A git checkout or a copy, even of this release.
+        with self.assertRaisesRegex(m.Error, 'must be a link to'): m.fixed_plugin_files()
+        shutil.rmtree(link)
+        elsewhere = self.base / 'elsewhere'; shutil.copytree(packaged, elsewhere)
+        link.symlink_to(elsewhere)
+        with self.assertRaisesRegex(m.Error, 'must be a link to'): m.fixed_plugin_files()
+        link.unlink(); link.symlink_to(str(packaged) + '/')  # Only the exact path.
+        with self.assertRaisesRegex(m.Error, 'must be a link to'): m.fixed_plugin_files()
+        link.unlink(); link.symlink_to(packaged)
+        m.fixed_plugin_files()
 
-    def test_fixed_plugin_rejects_unlisted_and_symlink_runtime_files(self):
-        directory, listing = self.fixed_plugin_fixture()
-        extra = directory / 'plugin/Extra.qml'; extra.write_text('unlisted')
-        with self.assertRaisesRegex(m.Error, 'differs from every companion release'): m.fixed_plugin_files()
-        extra.unlink(); extra.symlink_to(directory / 'plugin/Service.qml')
-        with self.assertRaises(m.Error): m.fixed_plugin_files()
+    def test_the_packaged_plugin_is_roots_alone_and_exactly_this_release(self):
+        packaged, link, listing = self.fixed_plugin_fixture()
+        service = packaged / 'plugin/Service.qml'
+        for path in (packaged.parent, packaged, packaged / 'plugin', service):
+            with self.subTest(path=path):
+                mode = path.stat().st_mode & 0o777
+                path.chmod(mode | 0o020)
+                with self.assertRaisesRegex(m.Error, 'only root can change'): m.fixed_plugin_files()
+                path.chmod(mode)
+        with patch.object(m, 'ROOT_UID', os.getuid() + 1):
+            with self.assertRaisesRegex(m.Error, 'only root can change'): m.fixed_plugin_files()
+        extra = packaged / 'plugin/Extra.qml'; extra.write_text('unlisted'); extra.chmod(0o644)
+        with self.assertRaisesRegex(m.Error, 'differs from this release'): m.fixed_plugin_files()
+        extra.unlink(); extra.symlink_to(service)
+        with self.assertRaisesRegex(m.Error, 'only root can change'): m.fixed_plugin_files()
+        extra.unlink()
+        original = service.read_bytes(); service.unlink(); service.symlink_to(packaged / 'plugin/LockView.qml')
+        with self.assertRaisesRegex(m.Error, 'only root can change'): m.fixed_plugin_files()
+        service.unlink(); service.write_bytes(original); service.chmod(0o644)
+        m.fixed_plugin_files()
 
     def test_preflight_refuses_a_second_enabled_lock_clone(self):
-        directory, listing = self.fixed_plugin_fixture()
+        packaged, link, listing = self.fixed_plugin_fixture()
         listing[0]['enabled'] = False
         listing.append({'id':'alice.lock','firstParty':False,'enabled':True,'clonedFrom':'omarchy.lock'})
         with patch.object(m, 'lock_prerequisites'), patch.object(m, 'native_plugins', return_value=listing), \
@@ -953,21 +964,38 @@ class CompanionTest(unittest.TestCase):
             with self.assertRaisesRegex(m.Error, 'in a terminal'):
                 m.onboard()
 
-    def test_onboard_after_setup_adds_the_plugin_as_the_work_account(self):
-        ran = self.onboard_run(['n'])
+    def test_onboard_after_setup_links_the_packaged_plugin_as_the_work_account(self):
+        ran = self.onboard_run(['n', 'n', 'n'])
         m.RECOVERY_ACCOUNT.write_bytes(b'alice@example.com\nalice\n123456\n')
         m.onboard()
         self.assertEqual(ran, [])
         self.assertIn('Setup is done for alice@example.com', self.output.getvalue())
         m.RECOVERY_ACCOUNT.write_bytes(b'alice@example.com\nalice\n1000\n')
         account = SimpleNamespace(pw_name='alice')  # Himmelblau's short name.
+        listing = [{'id': '9spokes.himmelblau-lock', 'enabled': False}]
+        link = self.base / '.config/omarchy/plugins/9spokes.himmelblau-lock'
         with patch.object(m, 'canonical_user', return_value=(account, self.base)), \
+             patch.object(m, 'user_path_guard'), \
              patch.object(m, 'user_environment', return_value={}), \
-             patch.object(m, 'native_plugins', return_value=[]), \
+             patch.object(m, 'native_plugins', side_effect=[[], [], listing, listing, listing]), \
+             patch.object(m.time, 'sleep') as sleep, \
              patch.object(m, 'plugin_status') as status:
+            m.onboard()  # The shell lists the new link only after a rescan.
+            self.assertEqual(sleep.call_count, 2)
+            self.assertEqual(os.readlink(link), str(m.PACKAGED_PLUGIN))
+            self.assertEqual(ran, [['/usr/bin/omarchy', 'plugin', 'enable', '9spokes.himmelblau-lock']])
+            status.assert_called_once_with()
+            # Run again: the link stays, and an enabled plugin isn't enabled again.
+            listing[0]['enabled'] = True; ran.clear()
             m.onboard()
-        self.assertEqual(ran, [['/usr/bin/omarchy', 'plugin', 'add', m.PLUGIN_URL, '--enable']])
-        status.assert_called_once_with()
+            self.assertEqual(ran, [])
+            # A checkout in its place isn't replaced: status says what to do.
+            link.unlink(); link.mkdir()
+            m.native_plugins.side_effect = None; m.native_plugins.return_value = listing
+            status.side_effect = m.Error('must be a link to')
+            with self.assertRaisesRegex(m.Error, 'must be a link to'):
+                m.onboard()
+            self.assertTrue(link.is_dir() and not link.is_symlink())
         self.assertIn('Log out and sign back in as alice@example.com', self.output.getvalue())
 
     def test_onboard_and_prepare_refuse_the_wrong_privilege(self):
@@ -2245,7 +2273,7 @@ class CompanionTest(unittest.TestCase):
         if apply_policy:
             m.policy(True)
         state = m.load_state()
-        previous = {'plugin-files': m.manifest('fixed-plugin')['files'], 'version': '0.0.9'}
+        previous = {'version': '0.0.9'}
         for path, name, data in ((m.PAM, 'lock-pam', pam),):
             entry = next(item for item in state['files'] if Path(item['path']) == path)
             if data is not None:
@@ -2451,46 +2479,28 @@ class CompanionTest(unittest.TestCase):
     def test_upgrade_notice_names_the_step_left_and_never_fails(self):
         self.assertEqual(self.notice(), '')  # Not set up.
         self.setup()
-        self.assertEqual(self.notice(), '')
+        restart = 'restart the shell (omarchy-restart-shell) from an unlocked desktop'
+        self.assertIn(restart, self.notice())
         state = m.load_state(); state['version'] = '0.0.9'; m.save_state(state)
-        self.releases = {'0.0.9': {'lock-pam': 'b' * 64, 'plugin-files': {}}}
+        self.releases = {'0.0.9': {'lock-pam': 'b' * 64}}
         manifest = m.manifest
         with patch.object(m, 'manifest', lambda name: self.releases if name == 'releases' else manifest(name)):
             self.assertIn('setup is from 0.0.9. Run sudo omarchy-himmelblau upgrade before rebooting', self.notice())
             state['version'] = '0.0.1'; m.save_state(state)
+            notice = self.notice()
             self.assertIn('from 0.0.1, which this companion cannot upgrade. Run sudo omarchy-himmelblau rollback, then setup',
-                          self.notice())
+                          notice)
+            self.assertNotIn(restart, notice)
         m.journal_path().write_text('{}'); m.journal_path().chmod(0o600)
         self.assertIn('run sudo omarchy-himmelblau recover', self.notice())
         m.journal_path().unlink()
         m.STATE.write_text('not json')
         self.assertIn('could not check the setup', self.notice())
 
-    def test_check_plugin_accepts_only_this_release(self):
-        directory, listing = self.fixed_plugin_fixture()
-        m.check_plugin(directory)
-        m.main(['check-plugin', str(directory)])
-        with patch.object(m.os, 'geteuid', return_value=0):
-            with self.assertRaisesRegex(m.Error, 'not root'): m.main(['check-plugin', str(directory)])
-        service = directory / 'plugin/Service.qml'
-        original = service.read_bytes()
-        older = original + b'// release 0.0.8\n'
-        releases = {'0.0.8': {'lock-pam': 'b' * 64,
-                              'plugin-files': dict(m.manifest('fixed-plugin')['files'],
-                                                   **{'plugin/Service.qml': m.digest(older)})}}
-        manifest = m.manifest
-        with patch.object(m, 'manifest', lambda name: releases if name == 'releases' else manifest(name)):
-            service.write_bytes(older)
-            with self.assertRaisesRegex(m.Error, f'is plugin release 0.0.8, not {m.VERSION}'): m.check_plugin(directory)
-            service.write_bytes(original + b'// drift\n')
-            with self.assertRaisesRegex(m.Error, 'is plugin release unknown'): m.check_plugin(directory)
-            service.unlink(); service.symlink_to(directory / 'plugin/LockView.qml')
-            with self.assertRaisesRegex(m.Error, 'Symlink refused'): m.check_plugin(directory)
-
     def test_status_says_when_the_lock_service_waits_for_a_root_upgrade(self):
         self.setup()
         old = b'# an older release lock service\n'
-        releases = {'0.0.9': {'lock-pam': m.digest(old), 'plugin-files': {}}}
+        releases = {'0.0.9': {'lock-pam': m.digest(old)}}
         manifest = m.manifest
         stat = Path.stat
         def root_owned(path, *args, **kwargs):

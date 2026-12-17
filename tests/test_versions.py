@@ -36,7 +36,6 @@ class VersionPinTest(unittest.TestCase):
             self.assertLess(number(version), number(m.VERSION))
             self.assertGreaterEqual(number(version), (0, 7, 0))
             self.assertRegex(entry['lock-pam'], '^[0-9a-f]{64}$')
-            self.assertTrue(all(isinstance(value, str) for value in entry['plugin-files'].values()))
 
 if __name__ == '__main__':
     unittest.main()

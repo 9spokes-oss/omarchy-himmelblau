@@ -151,24 +151,45 @@ authorized (Omarchy 4.6.0 does this). It:
 
 1. Runs `sudo -n omarchy-himmelblau upgrade`. It never prompts: without the update's
    authorization, or for a user who can't use sudo, it only says to run it.
-2. Checks the installed lock plugin with `omarchy-himmelblau check-plugin` (every file
-   against this release's hashes, in the resolved home) and, if it isn't this release,
-   tells you to update it. It never updates the plugin itself. `omarchy plugin update`
-   installs whatever the origin's HEAD is, not a given commit, and Omarchy can reload
-   the plugin into the running shell as part of that update, before any check the hook
-   could run afterwards. Omarchy has no way to install a verified commit without
-   reloading it, so the plugin update stays a step you take and review.
-3. Runs `status` and reports a failure, when the plugin is already this release.
+2. Runs `status` and reports a failure.
+
+The lock plugin needs no step of its own. The package installs it, root-owned, in
+`/usr/share/omarchy-himmelblau/lock-plugin`, and each work account's
+`~/.config/omarchy/plugins/9spokes.himmelblau-lock` is a link to it. `pacman` replaces
+its files with the rest of the package (a signed package from a signed repository, or
+your own AUR build); `status` checks the link, that only root can change the tree, and
+every file against this release's hashes. The
+running shell doesn't watch through the link, so it keeps the plugin it loaded until
+it restarts, as it does for Omarchy's own lock: `omarchy update` restarts it before the
+hook runs. A plugin reload doesn't drop a held lock either: Omarchy keeps a
+`keepLoaded` service, like this one, running through it.
 
 The hook doesn't install itself: nothing a package does as root should write into a
-user's configuration, and a plugin that changed its own update path would be surprising.
+user's configuration.
+
+### Moving to the packaged plugin
+
+Releases up to 0.7.3 installed the plugin with `omarchy plugin add`, as a git checkout
+in the plugins folder; `status` refuses that now. From the work account's unlocked
+desktop, move the checkout out of the plugins folder and link the packaged plugin in
+its place in one command, so the shell never sees the folder without a lock plugin:
+
+```sh
+cd ~/.config/omarchy/plugins && mv 9spokes.himmelblau-lock ~/himmelblau-lock-checkout && ln -s /usr/share/omarchy-himmelblau/lock-plugin 9spokes.himmelblau-lock
+omarchy-restart-shell
+omarchy-himmelblau status
+```
+
+The plugin stays enabled, under the same ID. Delete `~/himmelblau-lock-checkout` once
+`status` passes and the lock works.
 
 ### Notices
 
 - A pacman PostTransaction hook (`/usr/share/libalpm/hooks/omarchy-himmelblau.hook`)
   runs `omarchy-himmelblau upgrade-notice` after the companion is installed or
   upgraded. It is read-only, takes no lock and never fails the transaction. It prints
-  the step left, if any: `upgrade`, `rollback` then `setup`, or `recover`.
+  the step left, if any: `upgrade`, `rollback` then `setup`, or `recover`, and, on a
+  machine that is set up, to restart the shell to load the new lock plugin.
 - A second PostTransaction hook (`omarchy-himmelblau-nss.hook`) runs
   `omarchy-himmelblau restore-nss` after `omarchy-settings` or the companion is
   installed or upgraded. While `/usr/lib/libnss_himmelblau.so.2` exists, it appends

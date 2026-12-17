@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -141,9 +142,9 @@ class M365PolicyTest(unittest.TestCase):
 
     def test_staged_install_ships_generator_and_unchanged_preset(self):
         checkout = self.root / 'checkout'; checkout.mkdir()
-        for name in ('assets', 'docs', 'bin', 'src', 'tools', 'examples', 'hooks', 'login'):
+        for name in ('assets', 'docs', 'bin', 'src', 'tools', 'examples', 'hooks', 'login', 'plugin'):
             shutil.copytree(ROOT / name, checkout / name)
-        for name in ('Makefile', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'README.md'):
+        for name in ('Makefile', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'README.md', 'manifest.json'):
             shutil.copyfile(ROOT / name, checkout / name)
         (checkout / 'build').mkdir()
         (checkout / 'build/pin-change').write_text('test fixture')
@@ -157,6 +158,13 @@ class M365PolicyTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(script.stat().st_mode), 0o755)
         self.assertEqual(preset.read_bytes(), (ROOT / 'examples/chromium-m365-sso.json').read_bytes())
         self.assertEqual(stat.S_IMODE(preset.stat().st_mode), 0o644)
+        # The lock plugin onboard links to: exactly the release's files, executable only poster.sh.
+        plugin = stage / 'usr/share/omarchy-himmelblau/lock-plugin'
+        files = json.loads((ROOT / 'assets/patches.json').read_text())['fixed-plugin']['files']
+        self.assertEqual({str(path.relative_to(plugin)) for path in plugin.rglob('*') if path.is_file()}, set(files))
+        for name, wanted in files.items():
+            self.assertEqual(hashlib.sha256((plugin / name).read_bytes()).hexdigest(), wanted)
+            self.assertEqual(stat.S_IMODE((plugin / name).stat().st_mode), 0o755 if name.endswith('.sh') else 0o644)
         # The login screen copy: its own files, and links to Omarchy's for the rest.
         login = stage / 'usr/lib/omarchy-himmelblau/login'
         self.assertEqual(stat.S_IMODE((login / 'greeter').stat().st_mode), 0o755)
