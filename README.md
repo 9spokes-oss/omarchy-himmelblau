@@ -28,8 +28,9 @@ Conditional Access rule or future update. Offline sign-in and hardware-backed
 protection are not established. Intune and browser SSO were last checked on Omarchy
 4.5; see [Intune/SSO](docs/intune-sso.md).
 
-Later releases were upgraded in place on the labs and, for 0.7.1 and 0.7.2, on one
-Omarchy 4.6 laptop. With Himmelblau 4.0.11-3 from the AUR, a Hello PIN sign-in after a
+Later releases, package and plugin, were upgraded in place on the labs. On one Omarchy
+4.6 laptop the package went through 0.7.1, 0.7.2 and 0.7.3, and the plugin went from
+0.7.0 straight to 0.7.3. With Himmelblau 4.0.11-3 from the AUR, a Hello PIN sign-in after a
 Conditional Access sign-in frequency expires asks for MFA again, at the login screen
 and at the lock, and the PIN alone works afterwards.
 
@@ -234,10 +235,11 @@ Then `omarchy update` finishes a companion upgrade from the running desktop. Aft
 packages and shell restart, the hook:
 
 1. runs `sudo omarchy-himmelblau upgrade` (using the update's sudo authorization);
-2. tells you when the lock plugin isn't the new release yet. Update it yourself from an
-   unlocked desktop (`omarchy plugin update 9spokes.himmelblau-lock`, review the diff,
-   then `omarchy-restart-shell` and `omarchy-himmelblau status`): `omarchy plugin
-   update` installs whatever the plugin's origin holds and can load it into the
+2. tells you when the lock plugin isn't the new release yet. Update it yourself as the
+   work account, from its unlocked desktop, not from the account you ran `pacman` in
+   (`omarchy plugin update 9spokes.himmelblau-lock`, review the diff, then
+   `omarchy-restart-shell` and `omarchy-himmelblau status`): `omarchy plugin update`
+   installs whatever the plugin's origin holds and can load it into the
    running shell at once, so the hook never runs it for you.
 
 Anything it can't do appears in the update output and as a desktop notification. A
