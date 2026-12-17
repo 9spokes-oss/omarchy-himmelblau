@@ -298,7 +298,9 @@ switching a live work desktop straight back to it can strand the next lock.
 
 From an unlocked session, disable `9spokes.himmelblau-lock`, enable and verify the
 replacement, and restart the shell before `omarchy plugin remove 9spokes.himmelblau-lock`.
-Don't remove system packages while a session still uses them. Removing the plugin doesn't
+Do this before removing the package: the plugin goes with it, and a desktop that still
+has it enabled then doesn't lock at all. Don't remove system packages while a session
+still uses them. Removing the plugin doesn't
 remove credentials, undo a PIN change or delete tenant objects.
 
 ## Lock and PIN recovery

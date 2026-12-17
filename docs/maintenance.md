@@ -156,8 +156,9 @@ authorized (Omarchy 4.6.0 does this). It:
 The lock plugin needs no step of its own. The package installs it, root-owned, in
 `/usr/share/omarchy-himmelblau/lock-plugin`, and each work account's
 `~/.config/omarchy/plugins/9spokes.himmelblau-lock` is a link to it. `pacman` replaces
-its files with the rest of the package, which signs them; `status` checks the link, that
-only root can change the tree, and every file against this release's hashes. The
+its files with the rest of the package (a signed package from a signed repository, or
+your own AUR build); `status` checks the link, that only root can change the tree, and
+every file against this release's hashes. The
 running shell doesn't watch through the link, so it keeps the plugin it loaded until
 it restarts, as it does for Omarchy's own lock: `omarchy update` restarts it before the
 hook runs. A plugin reload doesn't drop a held lock either: Omarchy keeps a
