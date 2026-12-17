@@ -167,9 +167,9 @@ step through `sudo`: `sudo omarchy-himmelblau prepare` (sets `domain` in
 `/etc/himmelblau/himmelblau.conf`, refusing a conflicting one, and enables and starts
 the daemons), the first sign-in, `setup` after a second confirmation, and `doctor`. It
 stops at the first failure; run it again to retry. After the reboot, sign in with the
-work account and run `omarchy-himmelblau onboard` again there: it adds and enables the
-lock plugin (review its trust prompt), runs `status`, and offers the `omarchy update`
-hook. It never installs packages.
+work account and run `omarchy-himmelblau onboard` again there: it links the lock plugin
+the package installed into the account's plugins folder, enables it, runs `status`, and
+offers the `omarchy update` hook. It never installs packages.
 
 The steps by hand: before setup, the account must have signed in once through Himmelblau: until then
 Himmelblau answers a name lookup with a computed entry but not the reverse lookup, and
@@ -235,27 +235,25 @@ Then `omarchy update` finishes a companion upgrade from the running desktop. Aft
 packages and shell restart, the hook:
 
 1. runs `sudo omarchy-himmelblau upgrade` (using the update's sudo authorization);
-2. tells you when the lock plugin isn't the new release yet. Update it yourself as the
-   work account, from its unlocked desktop, not from the account you ran `pacman` in
-   (`omarchy plugin update 9spokes.himmelblau-lock`, review the diff, then
-   `omarchy-restart-shell` and `omarchy-himmelblau status`): `omarchy plugin update`
-   installs whatever the plugin's origin holds and can load it into the
-   running shell at once, so the hook never runs it for you.
+2. runs `omarchy-himmelblau status`. The lock plugin comes with the package, and the
+   update's shell restart has already loaded the new release, so there is nothing to
+   update by hand.
 
 Anything it can't do appears in the update output and as a desktop notification. A
 `pacman` hook also prints the step left after any companion upgrade, including a plain
 `pacman -Syu`.
 
 Without the hook, after upgrading the package run `sudo omarchy-himmelblau upgrade`,
-then `omarchy plugin update 9spokes.himmelblau-lock`, `omarchy-restart-shell` and
-`omarchy-himmelblau status`.
+then, from an unlocked desktop, `omarchy-restart-shell` (or log out and back in) and
+`omarchy-himmelblau status`. Until the shell restarts, it keeps running the lock plugin
+it loaded, as it does for Omarchy's own lock after an Omarchy update.
 
 `upgrade` accepts state from an earlier release listed in `assets/patches.json`, and
 only while every managed file is exactly what that release wrote. It rewrites only
 what changed between the two releases and records the new version, in one journalled
 transaction. It runs from a live desktop unless it replaces the lock PAM service; then
 log out of every graphical session and run it from a text console (the login screen
-may stay up). `0.7.3` accepts `0.7.0`, `0.7.1` and `0.7.2`.
+may stay up). `0.7.4` accepts `0.7.0` to `0.7.3`.
 
 It refuses anything else: an unlisted release, drift, or a pambase upgrade in the same
 update. Then run `sudo omarchy-himmelblau rollback` with the new companion, then
@@ -264,15 +262,17 @@ state and point to it. See [maintenance](docs/maintenance.md#upgrading-between-r
 
 ## Install the Omarchy plugin
 
-Run `setup` first. Then, as the target user:
+The package installs the lock plugin in `/usr/share/omarchy-himmelblau/lock-plugin`,
+owned by root, so `pacman` updates it with the companion. Run `setup` first. Then, as
+the work account, run `omarchy-himmelblau onboard`, or by hand:
 
 ```sh
-omarchy plugin add https://github.com/9spokes-oss/omarchy-himmelblau.git --enable
+ln -s /usr/share/omarchy-himmelblau/lock-plugin ~/.config/omarchy/plugins/9spokes.himmelblau-lock
+omarchy plugin enable 9spokes.himmelblau-lock
 omarchy-himmelblau status
 ```
 
-Review the trust prompt rather than passing `--yes`. Log out and back in before relying
-on the lock.
+Log out and back in before relying on the lock.
 
 - **One lock plugin at a time.** Disable any other lock plugin first
   (`omarchy plugin disable <id>`): when two are enabled, Omarchy picks one arbitrarily.
@@ -286,8 +286,10 @@ on the lock.
 
 The plugin `9spokes.himmelblau-lock` is a clone of Omarchy 4.6's `omarchy.lock`. It
 doesn't install packages, ask for sudo, join a tenant or overwrite user configuration.
-Plugin and companion versions must match, and `status` refuses unreviewed Omarchy
-source or plugin changes, so update them together.
+`status` accepts only a link to the packaged plugin, holding exactly this release's
+files, and refuses unreviewed Omarchy source changes. Releases up to 0.7.3 installed the
+plugin as a git checkout, which `status` now refuses: see
+[moving to the packaged plugin](docs/maintenance.md#moving-to-the-packaged-plugin).
 
 To remove the plugin, first arrange a verified replacement locker for the work
 account, or end the work desktop and use the local recovery account for the remaining

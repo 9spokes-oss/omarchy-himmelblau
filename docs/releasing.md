@@ -45,8 +45,7 @@ you bump `VERSION`, add the release being replaced, from its tagged
 
 ```json
 "X.Y.Z": {
-  "lock-pam": "<its lock-pam.after>",
-  "plugin-files": { "<its fixed-plugin.files>": "..." }
+  "lock-pam": "<its lock-pam.after>"
 }
 ```
 
@@ -65,10 +64,10 @@ session runs, so it needs a logout. Between the package upgrade and `upgrade`, t
 lock's setup check warns (`status` says "Root upgrade pending"), but the lock still
 locks. Say so in its release notes.
 
-Users update the plugin from GitHub themselves (the hook only tells them to), and
-`status` passes only for exactly this release's files. Publish the release's plugin
-(merge and tag) with the package, and don't merge plugin changes to `main` ahead of
-their companion release: `omarchy plugin update` installs `main`'s HEAD.
+The lock plugin ships in the package (`/usr/share/omarchy-himmelblau/lock-plugin`), so
+it reaches users only with a companion release, and `status` passes only for exactly
+that release's files. After `plugin/generate.py`, check that `make install` still
+installs every file in `fixed-plugin.files`.
 
 ## Publishing
 

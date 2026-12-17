@@ -17,7 +17,7 @@ import sys
 import tempfile
 import time
 
-VERSION = '0.7.3'
+VERSION = '0.7.4'
 ASSETS = Path('/usr/share/omarchy-himmelblau')
 COMMAND_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
 OMARCHY_ENV = {'OMARCHY_PATH': '/usr/share/omarchy'}
@@ -101,7 +101,8 @@ CACHE_ALIAS = Path('/var/cache/himmelblaud')
 CACHE_TARGET = Path('/var/cache/private/himmelblaud')
 SOCKET = Path('/run/himmelblaud/socket')
 SELF = '/usr/bin/omarchy-himmelblau'
-PLUGIN_URL = 'https://github.com/9spokes-oss/omarchy-himmelblau.git'
+PACKAGED_PLUGIN = Path('/usr/share/omarchy-himmelblau/lock-plugin')
+ROOT_UID = 0
 POST_UPDATE_HOOK = Path('/usr/share/omarchy-himmelblau/post-update/omarchy-himmelblau')
 
 
@@ -232,13 +233,11 @@ def manifest(name):
 
 def older_release(version):
     """What an older release, listed in patches.json, wrote for each output upgrade may
-    rewrite, and its plugin files; None for any other version."""
+    rewrite; None for any other version."""
     entry = manifest('releases').get(version) if version != VERSION else None
     if entry is None:
         return None
-    if (not isinstance(entry, dict)
-            or not isinstance(entry.get('lock-pam'), str)
-            or not isinstance(entry.get('plugin-files'), dict)):
+    if not isinstance(entry, dict) or not isinstance(entry.get('lock-pam'), str):
         raise Error(f'Invalid {ASSETS / "patches.json"} release entry: {version}')
     return entry
 
@@ -1458,8 +1457,7 @@ def upgrade():
                         'graphical session and run it from a text console') from None
     old_version, state['version'] = state['version'], VERSION
     transact('upgrade', state, writes, verify=verify_root, expected=seen)
-    print(f'Root setup upgraded from companion {old_version} to {VERSION}. Update the lock '
-          'plugin if omarchy-himmelblau status asks for it.')
+    print(f'Root setup upgraded from companion {old_version} to {VERSION}.')
 
 
 def upgrade_notice():
@@ -1475,6 +1473,8 @@ def upgrade_notice():
         if read(STATE) is None:
             return  # Not set up.
         version = load_state(any_version=True)['version']
+        say('restart the shell (omarchy-restart-shell) from an unlocked desktop, or log out '
+            'and back in, to load this release\'s lock plugin')
         if version != VERSION and older_release(version) is not None:
             say(f'the work sign-in setup is from {version}. Run sudo omarchy-himmelblau upgrade '
                 'before rebooting (omarchy update runs it if its post-update hook is installed)')
@@ -1483,17 +1483,6 @@ def upgrade_notice():
                 'Run sudo omarchy-himmelblau rollback, then setup')
     except Exception as error:  # A notice must never fail the package transaction.
         say(f'could not check the setup ({error}); run sudo omarchy-himmelblau doctor')
-
-
-def check_plugin(directory):
-    """Exit 0 when directory holds exactly this release's plugin files (any user)."""
-    def no_symlink(path):
-        if path.is_symlink():
-            raise Error(f'Symlink refused: {path}')
-    release = plugin_release(Path(directory).absolute(), no_symlink)
-    if release != VERSION:
-        raise Error(f'{directory} is plugin release {release or "unknown"}, not {VERSION}')
-    print(f'{directory} is the {VERSION} plugin release.')
 
 
 # Transactions. Every root change (setup, policy, repair, rollback) runs through
@@ -1857,44 +1846,54 @@ def lock_implementations(plugins):
             (plugin['id'] == 'omarchy.lock' or plugin.get('clonedFrom') == 'omarchy.lock')]
 
 
-def plugin_release(directory, guard=lambda path: None):
-    """The release whose plugin files directory holds exactly: VERSION, a listed older
-    release, or None. guard(path) runs before each path is read."""
-    guard(directory)
-    runtime_files = set()
-    for path in (directory / 'plugin').rglob('*'):
-        guard(path)
-        if path.is_symlink() or path.is_dir():
-            raise Error('Unexpected directory/symlink in fixed plugin runtime tree')
-        runtime_files.add(str(path.relative_to(directory)))
-    def matches(files):
-        if runtime_files != {name for name in files if name.startswith('plugin/')}:
-            return False
-        for name, wanted in files.items():
-            target = directory / name
-            guard(target)
-            data = read(target)
-            if data is None or digest(data) != wanted:
-                return False
-        return True
-    if matches(manifest('fixed-plugin')['files']):
-        return VERSION
-    for version in manifest('releases'):
-        if matches(older_release(version)['plugin-files']):
-            return version
-    return None
+def root_only(path, directory):
+    """A packaged directory or regular file that only root can change."""
+    metadata = path.lstat()
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    if (not kind(metadata.st_mode) or metadata.st_uid != ROOT_UID
+            or stat.S_IMODE(metadata.st_mode) & 0o022):
+        raise Error(f'{path} must be a {"directory" if directory else "file"} only root can '
+                    'change; reinstall omarchy-himmelblau')
+    no_extended_acl(path)
 
 
-def fixed_plugin_files(allow_older=False):
-    """Check the installed fixed plugin. allow_older also accepts a listed older release."""
-    account, home = canonical_user()
+def packaged_plugin_files():
+    """The package's lock plugin: root's alone, and exactly this release's files."""
     info = manifest('fixed-plugin')
-    directory = home / '.config/omarchy/plugins' / info['id']
-    release = plugin_release(directory, lambda path: user_path_guard(home, path))
-    if release is None:
-        raise Error('Fixed plugin differs from every companion release')
-    if release != VERSION and not allow_older:
-        raise Error(f'Fixed lock plugin {release} needs updating to {info["version"]}')
+    root_only(PACKAGED_PLUGIN.parent, directory=True)
+    root_only(PACKAGED_PLUGIN, directory=True)
+    found = set()
+    for path in PACKAGED_PLUGIN.rglob('*'):
+        name = str(path.relative_to(PACKAGED_PLUGIN))
+        root_only(path, directory=name == 'plugin')
+        if name != 'plugin':
+            found.add(name)
+    if found != set(info['files']) or any(
+            digest(read(PACKAGED_PLUGIN / name)) != wanted for name, wanted in info['files'].items()):
+        raise Error(f'{PACKAGED_PLUGIN} differs from this release; reinstall omarchy-himmelblau')
+    return info
+
+
+def plugin_link(home):
+    """Where Omarchy finds the lock plugin: a link to the packaged plugin, nothing else."""
+    plugins = home / '.config/omarchy/plugins'
+    user_path_guard(home, plugins)
+    link = plugins / manifest('fixed-plugin')['id']
+    return link
+
+
+def fixed_plugin_files():
+    """Check the work account's lock plugin: the link, the packaged files, and the Omarchy
+    lock source they were made from."""
+    _, home = canonical_user()
+    link = plugin_link(home)
+    if not link.is_symlink() and not link.exists():
+        raise Error('The lock plugin is not installed: run omarchy-himmelblau onboard')
+    if not link.is_symlink() or os.readlink(link) != str(PACKAGED_PLUGIN):
+        raise Error(f'{link} must be a link to {PACKAGED_PLUGIN}. Move it out of '
+                    f'{link.parent} and link the packaged plugin in its place; see '
+                    '"Moving to the packaged plugin" in maintenance.md')
+    info = packaged_plugin_files()
     for name, wanted in info['upstream'].items():
         target = LOCK.parent / name
         data = read(target)
@@ -1916,10 +1915,10 @@ def lock_prerequisites():
         raise Error('Unsafe dedicated lock PAM metadata')
 
 
-def plugin_status(quiet=False, allow_older=False):
+def plugin_status(quiet=False):
     user_required()
     lock_prerequisites()
-    info = fixed_plugin_files(allow_older)
+    info = fixed_plugin_files()
     plugins = native_plugins()
     candidates = [plugin for plugin in plugins if plugin['id'] == info['id']]
     if (len(candidates) != 1 or candidates[0].get('firstParty') is not False
@@ -1933,12 +1932,8 @@ def plugin_status(quiet=False, allow_older=False):
 
 
 def locker_preflight():
-    """Run by the lock plugin after it locks: a failure shows a warning on the lock screen.
-
-    A listed older plugin release passes too, so updating the companion before the
-    plugin doesn't warn on every lock.
-    """
-    plugin_status(quiet=True, allow_older=True)
+    """Run by the lock plugin after it locks: a failure shows a warning on the lock screen."""
+    plugin_status(quiet=True)
 
 
 def terminal():
@@ -2024,13 +2019,16 @@ def onboard_plugin(upn):
     _, home = canonical_user()
     env = {**user_environment(), 'TERM': os.environ.get('TERM', 'dumb')}
     plugin = manifest('fixed-plugin')['id']
+    link = plugin_link(home)
+    if not link.is_symlink() and not link.exists():
+        print(f'Linking the lock plugin from the package: {link} -> {PACKAGED_PLUGIN}')
+        link.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        os.symlink(PACKAGED_PLUGIN, link)
     ours = [entry for entry in native_plugins() if entry['id'] == plugin]
     if not ours:
-        print(f'Adding the lock plugin from {PLUGIN_URL}. Read the trust prompt before you '
-              'accept it.')
-        step(['/usr/bin/omarchy', 'plugin', 'add', PLUGIN_URL, '--enable'], env,
-             'Adding the plugin failed or was declined')
-    elif not ours[0]['enabled']:
+        fixed_plugin_files()  # Says what is wrong with the link or the packaged files.
+        raise Error('Native discovery did not find the lock plugin')
+    if not ours[0]['enabled']:
         step(['/usr/bin/omarchy', 'plugin', 'enable', plugin], env, 'Enabling the plugin failed')
     # The running shell records the enable (and turns omarchy.lock off) a moment later.
     for attempt in range(5):
@@ -2072,9 +2070,6 @@ def main(argv=None):
     sub.add_parser('upgrade-notice', help='print the step a package change left (root, pacman hook)')
     sub.add_parser('restore-nss', help='put himmelblau back in nsswitch.conf after omarchy-settings '
                    'replaces it (root, pacman hook)')
-    check_parser = sub.add_parser('check-plugin',
-                                  help='exit 0 when a directory holds this release\'s plugin (user)')
-    check_parser.add_argument('directory')
     for command in ('rollback', 'recover'):
         recovery_parser = sub.add_parser(command)
         recovery_parser.add_argument('--recovery-only', action='store_true',
@@ -2095,9 +2090,6 @@ def main(argv=None):
         plugin_status()
     elif args.command == 'locker-preflight':
         locker_preflight()
-    elif args.command == 'check-plugin':
-        user_required()
-        check_plugin(args.directory)
     elif args.command == 'onboard':
         onboard()
     else:

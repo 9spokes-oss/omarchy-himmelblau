@@ -19,8 +19,7 @@ exec "$@"''',
     'companion': '''case "$1" in
 --version) echo 9.9.9 ;;
 upgrade) cat "$STATE/upgrade-output"; exit "$(cat "$STATE/upgrade-status")" ;;
-check-plugin) [ -e "$STATE/installed-current" ] ;;
-status) [ -e "$STATE/installed-current" ] || { echo "Fixed lock plugin 9.9.8 needs updating to 9.9.9"; exit 1; } ;;
+status) [ -e "$STATE/installed-current" ] || { echo "Packaged lock plugin differs"; exit 1; } ;;
 esac''',
     # The hook must never update the plugin or restart the shell itself.
     'omarchy': 'exit 0',
@@ -37,7 +36,7 @@ class PostUpdateHookTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         base = Path(self.temp.name)
         self.state, self.bin, self.home = base / 'state', base / 'bin', base / 'home'
-        for directory in (self.state, self.bin, self.home / '.config/omarchy/plugins/9spokes.himmelblau-lock'):
+        for directory in (self.state, self.bin, self.home):
             directory.mkdir(parents=True)
         for name, body in FAKES.items():
             path = self.bin / name
@@ -75,24 +74,13 @@ class PostUpdateHookTest(unittest.TestCase):
         for name in ('omarchy', 'git', 'omarchy-restart-shell', 'omarchy-state', 'notify-send'):
             self.assertNotIn(name, names)
 
-    def test_an_older_plugin_is_reported_never_updated(self):
+    def test_a_failed_plugin_check_is_reported_never_repaired(self):
         self.upgrade('Root setup upgraded from companion 9.9.7 to 9.9.9.', 0)
         out, names, _ = self.run_hook()
         for name in ('omarchy', 'git', 'omarchy-restart-shell'):
             self.assertNotIn(name, names)
-        self.assertIn('Update the lock plugin to 9.9.9 from an unlocked desktop: omarchy plugin update '
-                      '9spokes.himmelblau-lock (review the diff)', out)
-        self.assertEqual(out.count('Update the lock plugin'), 1)  # status isn't asked to repeat it.
+        self.assertIn('Lock plugin check: Packaged lock plugin differs', out)
         self.assertIn('notify-send', names)
-
-    def test_a_symlinked_home_is_resolved_before_the_plugin_path(self):
-        self.given('installed-current')
-        alias = self.home.parent / 'home-alias'
-        alias.symlink_to(self.home)
-        out, names, calls = self.run_hook(home=alias)
-        checked = [call for call in calls if call.startswith('companion check-plugin')]
-        self.assertEqual(checked, [f'companion check-plugin {self.home.resolve()}/.config/omarchy/plugins/9spokes.himmelblau-lock'])
-        self.assertNotIn('notify-send', names)
 
     def test_refusals_and_missing_sudo_are_reported_and_the_rest_still_runs(self):
         self.given('installed-current')

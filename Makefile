@@ -32,6 +32,12 @@ install: build/pin-change
 	install -Dm644 hooks/omarchy-himmelblau.hook $(DESTDIR)$(PREFIX)/share/libalpm/hooks/omarchy-himmelblau.hook
 	install -Dm644 hooks/omarchy-himmelblau-nss.hook $(DESTDIR)$(PREFIX)/share/libalpm/hooks/omarchy-himmelblau-nss.hook
 	install -dm755 $(DESTDIR)$(PREFIX)/share/omarchy-himmelblau
+	# The lock plugin: onboard links each work account's plugin folder here.
+	install -Dm644 manifest.json $(DESTDIR)$(PREFIX)/share/omarchy-himmelblau/lock-plugin/manifest.json
+	install -Dm644 plugin/FingerprintModel.js plugin/LICENSE plugin/LockView.qml plugin/Service.qml \
+	  plugin/UPSTREAM-LICENSE plugin/generate.py plugin/provenance.json \
+	  -t $(DESTDIR)$(PREFIX)/share/omarchy-himmelblau/lock-plugin/plugin/
+	install -Dm755 plugin/poster.sh $(DESTDIR)$(PREFIX)/share/omarchy-himmelblau/lock-plugin/plugin/poster.sh
 	install -m644 assets/*.patch assets/patches.json $(DESTDIR)$(PREFIX)/share/omarchy-himmelblau/
 	install -Dm644 LICENSE $(DESTDIR)$(PREFIX)/share/licenses/omarchy-himmelblau/LICENSE
 	install -Dm644 THIRD-PARTY-NOTICES.md $(DESTDIR)$(PREFIX)/share/licenses/omarchy-himmelblau/THIRD-PARTY-NOTICES.md
