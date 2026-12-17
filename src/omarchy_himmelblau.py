@@ -1473,14 +1473,15 @@ def upgrade_notice():
         if read(STATE) is None:
             return  # Not set up.
         version = load_state(any_version=True)['version']
-        say('restart the shell (omarchy-restart-shell) from an unlocked desktop, or log out '
-            'and back in, to load this release\'s lock plugin')
-        if version != VERSION and older_release(version) is not None:
-            say(f'the work sign-in setup is from {version}. Run sudo omarchy-himmelblau upgrade '
-                'before rebooting (omarchy update runs it if its post-update hook is installed)')
-        elif version != VERSION:
+        if version != VERSION and older_release(version) is None:
             say(f'the work sign-in setup is from {version}, which this companion cannot upgrade. '
                 'Run sudo omarchy-himmelblau rollback, then setup')
+            return
+        if version != VERSION:
+            say(f'the work sign-in setup is from {version}. Run sudo omarchy-himmelblau upgrade '
+                'before rebooting (omarchy update runs it if its post-update hook is installed)')
+        say('restart the shell (omarchy-restart-shell) from an unlocked desktop, or log out '
+            'and back in, to load this release\'s lock plugin')
     except Exception as error:  # A notice must never fail the package transaction.
         say(f'could not check the setup ({error}); run sudo omarchy-himmelblau doctor')
 

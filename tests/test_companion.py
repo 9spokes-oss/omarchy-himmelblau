@@ -2484,8 +2484,10 @@ class CompanionTest(unittest.TestCase):
         with patch.object(m, 'manifest', lambda name: self.releases if name == 'releases' else manifest(name)):
             self.assertIn('setup is from 0.0.9. Run sudo omarchy-himmelblau upgrade before rebooting', self.notice())
             state['version'] = '0.0.1'; m.save_state(state)
+            notice = self.notice()
             self.assertIn('from 0.0.1, which this companion cannot upgrade. Run sudo omarchy-himmelblau rollback, then setup',
-                          self.notice())
+                          notice)
+            self.assertNotIn(restart, notice)
         m.journal_path().write_text('{}'); m.journal_path().chmod(0o600)
         self.assertIn('run sudo omarchy-himmelblau recover', self.notice())
         m.journal_path().unlink()
