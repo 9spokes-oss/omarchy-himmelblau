@@ -2025,7 +2025,11 @@ def onboard_plugin(upn):
         print(f'Linking the lock plugin from the package: {link} -> {PACKAGED_PLUGIN}')
         link.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         os.symlink(PACKAGED_PLUGIN, link)
-    ours = [entry for entry in native_plugins() if entry['id'] == plugin]
+    for attempt in range(10):  # The running shell finds a new plugin a moment later.
+        ours = [entry for entry in native_plugins() if entry['id'] == plugin]
+        if ours or attempt == 9:
+            break
+        time.sleep(1)
     if not ours:
         fixed_plugin_files()  # Says what is wrong with the link or the packaged files.
         raise Error('Native discovery did not find the lock plugin')

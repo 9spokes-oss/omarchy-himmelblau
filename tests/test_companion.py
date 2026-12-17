@@ -977,9 +977,11 @@ class CompanionTest(unittest.TestCase):
         with patch.object(m, 'canonical_user', return_value=(account, self.base)), \
              patch.object(m, 'user_path_guard'), \
              patch.object(m, 'user_environment', return_value={}), \
-             patch.object(m, 'native_plugins', return_value=listing), \
+             patch.object(m, 'native_plugins', side_effect=[[], [], listing, listing, listing]), \
+             patch.object(m.time, 'sleep') as sleep, \
              patch.object(m, 'plugin_status') as status:
-            m.onboard()
+            m.onboard()  # The shell lists the new link only after a rescan.
+            self.assertEqual(sleep.call_count, 2)
             self.assertEqual(os.readlink(link), str(m.PACKAGED_PLUGIN))
             self.assertEqual(ran, [['/usr/bin/omarchy', 'plugin', 'enable', '9spokes.himmelblau-lock']])
             status.assert_called_once_with()
@@ -989,6 +991,7 @@ class CompanionTest(unittest.TestCase):
             self.assertEqual(ran, [])
             # A checkout in its place isn't replaced: status says what to do.
             link.unlink(); link.mkdir()
+            m.native_plugins.side_effect = None; m.native_plugins.return_value = listing
             status.side_effect = m.Error('must be a link to')
             with self.assertRaisesRegex(m.Error, 'must be a link to'):
                 m.onboard()
