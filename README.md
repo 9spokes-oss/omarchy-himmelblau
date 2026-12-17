@@ -1,8 +1,10 @@
 # Omarchy Himmelblau
 
-**Draft / work in progress.** Marketplace submission is withdrawn and release
-downloads are unpublished while the integration is polished. The instructions below
-are for development and controlled testing, not a supported deployment.
+**Experimental prerelease.** Releases are published on
+[GitHub](https://github.com/9spokes-oss/omarchy-himmelblau/releases) with
+`SHA256SUMS` and their source, and on the AUR as `omarchy-himmelblau`. They have been
+tested on one tenant, in QEMU/KVM labs and on one laptop, and come with no support
+guarantee.
 
 Experimental Microsoft Entra ID login, screen unlock and PIN recovery for Omarchy
 4.6, using [Himmelblau](https://himmelblau-idm.org/). The integration provides an
@@ -26,6 +28,11 @@ Conditional Access rule or future update. Offline sign-in and hardware-backed
 protection are not established. Intune and browser SSO were last checked on Omarchy
 4.5; see [Intune/SSO](docs/intune-sso.md).
 
+Later releases were upgraded in place on the labs and, for 0.7.1 and 0.7.2, on one
+Omarchy 4.6 laptop. With Himmelblau 4.0.11-3 from the AUR, a Hello PIN sign-in after a
+Conditional Access sign-in frequency expires asks for MFA again, at the login screen
+and at the lock, and the PIN alone works afterwards.
+
 To prefill M365 Background SSO permissions for your company, use the installed
 generator with its actual SharePoint and OneDrive hostnames (they need not match your
 email domain):
@@ -41,12 +48,19 @@ pending permission request. See [configuration and validation](docs/intune-sso.m
 
 ## Packages and setup
 
-Build the companion from a clean committed source export using
-[the release procedure](docs/releasing.md). Do not run the template PKGBUILD directly
-or build packages as root.
+Install `himmelblau` and `omarchy-himmelblau` from the AUR, or download a release's
+package and check it against its `SHA256SUMS`. To build the companion yourself, use a
+clean committed source export and [the release procedure](docs/releasing.md); don't
+run the template PKGBUILD directly or build packages as root.
 
-Install Himmelblau 4.0.8 or later. Its install script adds `himmelblau` to the
-`passwd`, `group` and `shadow` lines of `/etc/nsswitch.conf`, and the package supplies
+Use Himmelblau 4.0.11-3 or later from the AUR: it carries the `/etc/skel` fix
+([himmelblau-idm/himmelblau#2098](https://github.com/himmelblau-idm/himmelblau/pull/2098))
+and the sign-in frequency fix
+([himmelblau-idm/himmelblau#2089](https://github.com/himmelblau-idm/himmelblau/pull/2089),
+backport proposed in [#2158](https://github.com/himmelblau-idm/himmelblau/pull/2158)).
+
+Himmelblau's install script adds `himmelblau` to the `passwd`, `group` and `shadow`
+lines of `/etc/nsswitch.conf`, and the package supplies
 browser policies, native messaging and broker services. A Himmelblau build linked
 against OpenSSL 3 needs Arch's `openssl-3` compatibility package on 4.6, which ships
 OpenSSL 4.
@@ -188,8 +202,9 @@ level.
 
 ### A new account's first desktop
 
-Himmelblau 4.0.8 creates a new account's home from `/etc/skel`, but stops at the first
-dangling symbolic link, and Omarchy 4.6's `omarchy-nvim` ships one
+AUR Himmelblau 4.0.11-2 and later carry the fix for this; earlier builds need the repair
+below. Himmelblau 4.0.8 creates a new account's home from `/etc/skel`, but stops at the
+first dangling symbolic link, and Omarchy 4.6's `omarchy-nvim` ships one
 (`.config/nvim/lua/plugins/theme.lua`). The account then gets an incomplete home:
 Hyprland's generated configuration instead of Omarchy's, and Omarchy's first-run setup
 never runs. If the first desktop isn't Omarchy's, copy `/etc/skel` over the home again
