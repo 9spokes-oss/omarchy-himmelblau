@@ -1,0 +1,13 @@
+# Refuses to remove the companion while work sign-in is set up: its login screen and the
+# work account's lock plugin run from this package, and without them the desktop has no
+# working lock. rollback first; upgrades don't trigger this.
+[Trigger]
+Operation = Remove
+Type = Package
+Target = omarchy-himmelblau
+
+[Action]
+Description = Checking that work sign-in is rolled back before removing the companion...
+When = PreTransaction
+Exec = /usr/bin/omarchy-himmelblau removal-check
+AbortOnFail
