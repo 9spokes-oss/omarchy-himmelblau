@@ -24,8 +24,10 @@ Version `0.7.0` on Omarchy `4.6.0`, greetd `0.10.3-2.1`, pambase `20260616-1`,
 Quickshell `0.3.2.r7.g2b4501a-15` and Himmelblau `4.0.8-4`: see the
 [results and limits](docs/maintenance.md#070-on-omarchy-46). These are results from
 dedicated QEMU/KVM labs and one tenant, not support guarantees for every MFA method,
-Conditional Access rule or future update. Offline sign-in and hardware-backed
-protection are not established. Intune and browser SSO were last checked on Omarchy
+Conditional Access rule or future update. Offline sign-in was checked once: on the
+laptop with 0.7.0, the PIN signed in at the login screen with Wi-Fi off. How long it
+keeps working offline, unlocking the lock offline, and hardware-backed protection are
+not established. Intune and browser SSO were last checked on Omarchy
 4.5; see [Intune/SSO](docs/intune-sso.md).
 
 Later releases, package and plugin, were upgraded in place on the labs. On one Omarchy
