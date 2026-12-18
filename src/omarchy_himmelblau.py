@@ -1464,7 +1464,11 @@ def removal_check():
     """Run by pacman before the companion package is removed: refuse while work sign-in is
     set up or a root change is unfinished, or when that can't be told. The login screen and
     the work account's lock run from this package."""
-    check_state_directory(allow_journal=True)
+    try:
+        check_state_directory(allow_journal=True)
+    except (Error, OSError) as error:
+        raise Error(f'omarchy-himmelblau: cannot check the setup ({error}); run sudo '
+                    'omarchy-himmelblau doctor before removing the package') from None
     if journal_path().exists() or journal_path().is_symlink():
         raise Error('omarchy-himmelblau: a root change was interrupted. Run sudo '
                     'omarchy-himmelblau recover, then rollback, before removing the package')

@@ -2517,7 +2517,7 @@ class CompanionTest(unittest.TestCase):
             m.removal_check()
         m.journal_path().unlink()
         m.STATE.parent.chmod(0o755)
-        with self.assertRaisesRegex(m.Error, 'Unsafe state directory'): m.removal_check()
+        with self.assertRaisesRegex(m.Error, r'cannot check the setup \(Unsafe state directory.*doctor'): m.removal_check()
         m.STATE.parent.chmod(0o700)
         m.unlink_durable(m.STATE)  # What rollback leaves.
         m.removal_check()
