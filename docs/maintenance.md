@@ -190,6 +190,11 @@ The plugin stays enabled, under the same ID. Delete `~/himmelblau-lock-checkout`
   upgraded. It is read-only, takes no lock and never fails the transaction. It prints
   the step left, if any: `upgrade`, `rollback` then `setup`, or `recover`, and, on a
   machine that is set up, to restart the shell to load the new lock plugin.
+- A PreTransaction hook (`omarchy-himmelblau-remove.hook`, `AbortOnFail`) runs
+  `omarchy-himmelblau removal-check` before the companion is removed. It refuses while a
+  setup state or a transaction journal exists, or when it can't read the state
+  directory, and names `rollback` or `recover`: the login screen and the work
+  account's lock run from the package. Upgrades don't trigger it.
 - A second PostTransaction hook (`omarchy-himmelblau-nss.hook`) runs
   `omarchy-himmelblau restore-nss` after `omarchy-settings` or the companion is
   installed or upgraded. While `/usr/lib/libnss_himmelblau.so.2` exists, it appends

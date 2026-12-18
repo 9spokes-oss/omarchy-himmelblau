@@ -1460,6 +1460,25 @@ def upgrade():
     print(f'Root setup upgraded from companion {old_version} to {VERSION}.')
 
 
+def removal_check():
+    """Run by pacman before the companion package is removed: refuse while work sign-in is
+    set up or a root change is unfinished, or when that can't be told. The login screen and
+    the work account's lock run from this package."""
+    try:
+        check_state_directory(allow_journal=True)
+    except (Error, OSError) as error:
+        raise Error(f'omarchy-himmelblau: cannot check the setup ({error}); run sudo '
+                    'omarchy-himmelblau doctor before removing the package') from None
+    if journal_path().exists() or journal_path().is_symlink():
+        raise Error('omarchy-himmelblau: a root change was interrupted. Run sudo '
+                    'omarchy-himmelblau recover, then rollback, before removing the package')
+    if read(STATE) is not None:
+        raise Error('omarchy-himmelblau: work sign-in is set up, and its login screen and lock '
+                    'run from this package. Switch each work account to a lock that works '
+                    'without it, then run sudo omarchy-himmelblau rollback before removing the '
+                    'package. See the README\'s removal steps')
+
+
 def upgrade_notice():
     """Run by pacman after the companion package changes: say what step, if any, is left.
     Read-only, takes no lock, and never fails the transaction."""
@@ -2020,18 +2039,20 @@ def onboard_plugin(upn):
     _, home = canonical_user()
     env = {**user_environment(), 'TERM': os.environ.get('TERM', 'dumb')}
     plugin = manifest('fixed-plugin')['id']
+    lock_prerequisites()
     link = plugin_link(home)
     if not link.is_symlink() and not link.exists():
         print(f'Linking the lock plugin from the package: {link} -> {PACKAGED_PLUGIN}')
         link.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         os.symlink(PACKAGED_PLUGIN, link)
+    # Enabling turns omarchy.lock off: check the link and the packaged files first.
+    fixed_plugin_files()
     for attempt in range(10):  # The running shell finds a new plugin a moment later.
         ours = [entry for entry in native_plugins() if entry['id'] == plugin]
         if ours or attempt == 9:
             break
         time.sleep(1)
     if not ours:
-        fixed_plugin_files()  # Says what is wrong with the link or the packaged files.
         raise Error('Native discovery did not find the lock plugin')
     if not ours[0]['enabled']:
         step(['/usr/bin/omarchy', 'plugin', 'enable', plugin], env, 'Enabling the plugin failed')
@@ -2073,6 +2094,7 @@ def main(argv=None):
         sub.add_parser(command)
     sub.add_parser('upgrade', help='move an older release\'s setup to this release (root)')
     sub.add_parser('upgrade-notice', help='print the step a package change left (root, pacman hook)')
+    sub.add_parser('removal-check', help='refuse package removal while set up (root, pacman hook)')
     sub.add_parser('restore-nss', help='put himmelblau back in nsswitch.conf after omarchy-settings '
                    'replaces it (root, pacman hook)')
     for command in ('rollback', 'recover'):
@@ -2113,6 +2135,8 @@ def main(argv=None):
             upgrade()
         elif args.command == 'upgrade-notice':
             upgrade_notice()
+        elif args.command == 'removal-check':
+            removal_check()
         elif args.command == 'restore-nss':
             restore_nss()
         elif args.command == 'rollback':

@@ -31,6 +31,7 @@ install: build/pin-change
 	install -Dm755 hooks/omarchy-himmelblau $(DESTDIR)$(PREFIX)/share/omarchy-himmelblau/post-update/omarchy-himmelblau
 	install -Dm644 hooks/omarchy-himmelblau.hook $(DESTDIR)$(PREFIX)/share/libalpm/hooks/omarchy-himmelblau.hook
 	install -Dm644 hooks/omarchy-himmelblau-nss.hook $(DESTDIR)$(PREFIX)/share/libalpm/hooks/omarchy-himmelblau-nss.hook
+	install -Dm644 hooks/omarchy-himmelblau-remove.hook $(DESTDIR)$(PREFIX)/share/libalpm/hooks/omarchy-himmelblau-remove.hook
 	install -dm755 $(DESTDIR)$(PREFIX)/share/omarchy-himmelblau
 	# The lock plugin: onboard links each work account's plugin folder here.
 	install -Dm644 manifest.json $(DESTDIR)$(PREFIX)/share/omarchy-himmelblau/lock-plugin/manifest.json

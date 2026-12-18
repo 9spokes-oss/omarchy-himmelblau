@@ -299,9 +299,13 @@ switching a live work desktop straight back to it can strand the next lock.
 From an unlocked session, disable `9spokes.himmelblau-lock`, enable and verify the
 replacement, and restart the shell before `omarchy plugin remove 9spokes.himmelblau-lock`.
 Do this before removing the package: the plugin goes with it, and a desktop that still
-has it enabled then doesn't lock at all. Don't remove system packages while a session
-still uses them. Removing the plugin doesn't
-remove credentials, undo a PIN change or delete tenant objects.
+has it enabled then doesn't lock at all. Then run `sudo omarchy-himmelblau rollback`.
+`pacman` refuses to remove the package until rollback has run (or while a root change is
+unfinished), because the login screen and the lock run from it; upgrades aren't
+affected. The check can't see each account's plugin settings, so switching the lock
+first is still yours to do. Don't remove system packages while a session still uses
+them. Removing the plugin doesn't remove credentials, undo a PIN change or delete tenant
+objects.
 
 ## Lock and PIN recovery
 

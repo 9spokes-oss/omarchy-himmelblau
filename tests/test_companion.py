@@ -979,6 +979,8 @@ class CompanionTest(unittest.TestCase):
              patch.object(m, 'user_environment', return_value={}), \
              patch.object(m, 'native_plugins', side_effect=[[], [], listing, listing, listing]), \
              patch.object(m.time, 'sleep') as sleep, \
+             patch.object(m, 'lock_prerequisites'), \
+             patch.object(m, 'fixed_plugin_files') as files, \
              patch.object(m, 'plugin_status') as status:
             m.onboard()  # The shell lists the new link only after a rescan.
             self.assertEqual(sleep.call_count, 2)
@@ -989,12 +991,14 @@ class CompanionTest(unittest.TestCase):
             listing[0]['enabled'] = True; ran.clear()
             m.onboard()
             self.assertEqual(ran, [])
-            # A checkout in its place isn't replaced: status says what to do.
+            # A disabled checkout in its place is neither replaced nor enabled.
             link.unlink(); link.mkdir()
+            listing[0]['enabled'] = False
             m.native_plugins.side_effect = None; m.native_plugins.return_value = listing
-            status.side_effect = m.Error('must be a link to')
+            files.side_effect = m.Error('must be a link to')
             with self.assertRaisesRegex(m.Error, 'must be a link to'):
                 m.onboard()
+            self.assertEqual(ran, [])
             self.assertTrue(link.is_dir() and not link.is_symlink())
         self.assertIn('Log out and sign back in as alice@example.com', self.output.getvalue())
 
@@ -2470,6 +2474,60 @@ class CompanionTest(unittest.TestCase):
             upgrade.assert_called_once_with()
 
     # Notices and the plugin check behind omarchy update's hook.
+
+    def test_onboard_checks_everything_before_it_enables_the_plugin(self):
+        packaged, link, listing = self.fixed_plugin_fixture()
+        ran = []
+        def interactive(argv, env):
+            ran.append(argv); return True
+        def onboard_plugin():
+            with patch.object(m, 'interactive', interactive), \
+                 patch.object(m, 'user_environment', return_value={}), \
+                 patch.object(m, 'native_plugins', return_value=listing), \
+                 patch.object(m, 'confirm', return_value=False):
+                m.onboard_plugin('alice@example.com')
+        with patch.object(m, 'lock_prerequisites'):
+            link.unlink(); shutil.copytree(packaged, link)  # 0.7.3's omarchy plugin add
+            with self.assertRaisesRegex(m.Error, 'must be a link to'): onboard_plugin()
+            self.assertTrue(link.is_dir() and not link.is_symlink())
+            shutil.rmtree(link)
+            elsewhere = self.base / 'elsewhere'; shutil.copytree(packaged, elsewhere)
+            link.symlink_to(elsewhere)
+            with self.assertRaisesRegex(m.Error, 'must be a link to'): onboard_plugin()
+            self.assertEqual(os.readlink(link), str(elsewhere))
+            link.unlink(); link.symlink_to(packaged)
+            service = packaged / 'plugin/Service.qml'; original = service.read_bytes()
+            service.write_bytes(original + b'// drift\n')
+            with self.assertRaisesRegex(m.Error, 'differs from this release'): onboard_plugin()
+            service.write_bytes(original)
+        link.unlink(); m.PAM.unlink()
+        with self.assertRaisesRegex(m.Error, 'Dedicated lock PAM is missing'): onboard_plugin()
+        self.assertFalse(link.is_symlink() or link.exists())  # Nothing linked before the check.
+        self.assertEqual(ran, [])
+
+    def test_removal_check_refuses_while_set_up_and_fails_closed(self):
+        m.removal_check()  # Never set up.
+        with patch.object(m.os, 'geteuid', return_value=1000):
+            with self.assertRaisesRegex(m.Error, 'root'): m.main(['removal-check'])
+        self.setup()
+        with self.assertRaisesRegex(m.Error, 'work sign-in is set up.*rollback before removing'):
+            m.removal_check()
+        m.journal_path().write_text('{}'); m.journal_path().chmod(0o600)
+        with self.assertRaisesRegex(m.Error, 'interrupted. Run sudo omarchy-himmelblau recover'):
+            m.removal_check()
+        m.journal_path().unlink()
+        m.STATE.parent.chmod(0o755)
+        with self.assertRaisesRegex(m.Error, r'cannot check the setup \(Unsafe state directory.*doctor'): m.removal_check()
+        m.STATE.parent.chmod(0o700)
+        m.unlink_durable(m.STATE)  # What rollback leaves.
+        m.removal_check()
+
+    def test_removal_hook_runs_the_check_before_removal_only_and_aborts_on_failure(self):
+        hook = (ROOT / 'hooks/omarchy-himmelblau-remove.hook').read_text()
+        lines = [line.strip() for line in hook.splitlines() if line.strip() and not line.startswith('#')]
+        self.assertEqual(lines, ['[Trigger]', 'Operation = Remove', 'Type = Package', 'Target = omarchy-himmelblau',
+                                 '[Action]', lines[5], 'When = PreTransaction',
+                                 'Exec = /usr/bin/omarchy-himmelblau removal-check', 'AbortOnFail'])
 
     def notice(self):
         before = m.sys.stdout.getvalue()
