@@ -4,7 +4,7 @@ Version `0.4.0` adds explicit local policy opt-in/out. Enrollment, the server's 
 
 ## VM acceptance — 2026-11-07
 
-Recorded with companion 0.4.0 on the Omarchy 4.5 lab, before 0.7.0 moved to Omarchy 4.6. Policy processing and browser SSO don't depend on the login screen, but they haven't been repeated on 4.6.
+Recorded with companion 0.4.0 on the Omarchy 4.5 lab, before 0.7.0 moved to Omarchy 4.6. Neither depends on the login screen. Browser SSO also worked on an Omarchy 4.6 laptop with companion 0.7.0 (2026-12-08); policy processing hasn't been repeated on 4.6.
 
 - Intune shows the enrolled Linux device with the original Entra device ID, the matching client enrollment ID, an enrollment time and a subsequent check-in. It reports the actual OS version, `Omarchy 4.5.0`, and manufacturer, `QEMU`.
 - The device is **Not compliant**. Its Default Device Compliance Policy reports **Has a compliance policy assigned: Not compliant**, **Is active: Compliant**, and **Enrolled user exists: Compliant**. No Linux compliance policies or scripts were configured. The tenant-wide no-policy setting was observed as Compliant, but the device's actual per-setting result takes precedence; the discrepancy is unresolved. No tenant policy was changed to produce a compliant result.

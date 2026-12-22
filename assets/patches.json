@@ -54,11 +54,14 @@
     },
     "0.7.3": {
       "lock-pam": "7dc5349694f27d65f8a4fc1c542336d53602e571847d7447acfb3e699dcde73e"
+    },
+    "0.7.4": {
+      "lock-pam": "7dc5349694f27d65f8a4fc1c542336d53602e571847d7447acfb3e699dcde73e"
     }
   },
   "fixed-plugin": {
     "id": "9spokes.himmelblau-lock",
-    "version": "0.7.4",
+    "version": "0.7.5",
     "upstream": {
       "Service.qml": "62ee28db8469fe7e57d0b2f950077c483778416402a2ff0d2c06c3c8bf06fe3c",
       "LockView.qml": "24b0833d34db9e6b21dc83460c31ddd011f7ac7ae2ddf8257d03e641bfb929bd",
@@ -67,7 +70,7 @@
       "manifest.json": "58af8610a79045dfc09b541a5c2fdfd2e8886624549a49114ba424b4833cc546"
     },
     "files": {
-      "manifest.json": "a4a277bf1a07d320794539bd830e721e8b70ce8e96f2fbd4113c57e4b36de134",
+      "manifest.json": "75749d8fffee83e55bcce2cee48dffeab859b9ae6095090d9c274119e6cd1855",
       "plugin/UPSTREAM-LICENSE": "717ba1949502290f8e47688ae2e323acd06c8ca47aec9f7596b15f678c1af4a2",
       "plugin/generate.py": "ecdb4e78bff76963ad8011855a4f6eb80029ea1058f02b066c9f45523b3fdc68",
       "plugin/Service.qml": "4810c819671853d48c59e6db3cc45df007e2a0779d4d950a7e243224b259e6f4",
