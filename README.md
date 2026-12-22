@@ -168,9 +168,9 @@ It asks for the work account, says what it will do, and runs the steps below, ea
 step through `sudo`: `sudo omarchy-himmelblau prepare` (sets `domain` in
 `/etc/himmelblau/himmelblau.conf`, refusing a conflicting one, and enables and starts
 the daemons), the first sign-in, `setup` after a second confirmation, and `doctor`. It
-stops at the first failure; run it again to retry. It also stops, before changing
-anything, if an Omarchy update has changed the login screen since this companion's copy
-was made: update the companion first. After the reboot, sign in with the
+stops at the first failure; run it again to retry. It also stops, rather than
+have you reboot, if an Omarchy update has changed the login screen since this companion's
+copy was made: update the companion first. After the reboot, sign in with the
 work account and run `omarchy-himmelblau onboard` again there: it links the lock plugin
 the package installed into the account's plugins folder, enables it, runs `status`, and
 offers the `omarchy update` hook. It never installs packages.
@@ -259,9 +259,11 @@ transaction. It runs from a live desktop unless it replaces the lock PAM service
 log out of every graphical session and run it from a text console (the login screen
 may stay up). `0.7.5` accepts `0.7.0` to `0.7.4`.
 
-It refuses anything else: an unlisted release, drift, or a pambase upgrade in the same
-update. Then run `sudo omarchy-himmelblau rollback` with the new companion, then
-`setup`. Until `upgrade` runs, `doctor`, `setup`, `repair` and `policy` refuse the old
+It refuses anything else. For an unlisted release, or a pambase upgrade in the same
+update, sign out of every desktop and, from a text console, run
+`sudo omarchy-himmelblau rollback` with the new companion, then `setup`. If a managed file
+was edited, `rollback` refuses too: note your edit, put the file back as setup wrote it,
+then run `upgrade` again. Until `upgrade` runs, `doctor`, `setup`, `repair` and `policy` refuse the old
 state and point to it. See [maintenance](docs/maintenance.md#upgrading-between-releases).
 
 ## Install the Omarchy plugin

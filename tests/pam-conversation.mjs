@@ -379,6 +379,20 @@ s.enteredPassword = 'half-typed';
 s.cancelPasswordAttempt();
 assert.equal(s.enteredPassword, '');
 
+// A stopped helper that exits after an unlock and a new lock leaves the new attempt's text alone.
+s = harness();
+s.beginPinRecovery();
+recovery = s.pinRecovery;
+recovery.running = true;
+recovery.line({ type: 'prompt', visible: false, text: 'New PIN:' });
+s.finishUnlock();
+s.lockRequested = true;
+s.resetAuthenticationState();
+s.enteredPassword = 'new-attempt';
+recovery.exit(1);
+assert.equal(s.enteredPassword, 'new-attempt');
+assert.equal(s.pinRecovery, null);
+
 // The helper sends at most 256 messages; its result line is not one of them.
 s = harness();
 s.beginPinRecovery();

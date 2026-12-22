@@ -789,9 +789,12 @@ def setup(domain, user, admin=False):
     # A failed setup runs from a live session, so its undo skips the locker check.
     transact('setup', state, files, expected=seen)
     reload_units()
+    start = ('Do not reboot yet: Omarchy\'s login screen changed since this companion\'s copy was '
+             'made, so it would sign in only the work account, with its PIN. Update '
+             'omarchy-himmelblau first' if changed_login_files() else 'Reboot to start it')
     print(f'Root setup complete. greetd now reads {GREETD_CONFIG}: the login screen asks who '
           'signs in, and nobody is signed in at boot, local accounts included (Omarchy\'s '
-          'autologin ends). Reboot to start it; rollback restores Omarchy\'s login screen.')
+          f'autologin ends). {start}; rollback restores Omarchy\'s login screen.')
 
 
 @exclusive
@@ -2023,6 +2026,7 @@ def onboard():
         return
     upn, _, uid = recorded.decode('ascii').splitlines()[:3]
     if int(uid) != os.getuid():
+        require_current_login('Setup is done, but do not reboot yet')
         print(f'Setup is done for {upn}. Reboot if you have not since setup, sign in as {upn} '
               'at the login screen, and run omarchy-himmelblau onboard there. To check the '
               'setup first: sudo omarchy-himmelblau doctor')
@@ -2030,15 +2034,20 @@ def onboard():
     onboard_plugin(upn)
 
 
-def onboard_system():
+def require_current_login(so_far):
+    """onboard ends with a reboot. While Omarchy's login screen differs from the one the
+    companion's copy was made from, that would leave the local administrator no graphical
+    sign-in and the work account only its PIN, so stop there. setup itself allows it."""
     changed = changed_login_files()
     if changed:
-        # setup itself allows this: the fallback still takes a Hello PIN. But the reboot
-        # onboard ends with would leave no graphical sign-in for the local administrator.
-        raise Error(f'Omarchy\'s login screen changed ({", ".join(changed)}) since this '
-                    'companion\'s copy was made, so after setup it would sign in only the work '
-                    'account, with its PIN. Nothing changed. Update omarchy-himmelblau, then run '
+        raise Error(f'{so_far}: Omarchy\'s login screen changed ({", ".join(changed)}) since this '
+                    'companion\'s copy was made, so at the next boot it would sign in only the '
+                    'work account, with its PIN. Update omarchy-himmelblau, then run '
                     'omarchy-himmelblau onboard again')
+
+
+def onboard_system():
+    require_current_login('Nothing changed')
     local = pwd.getpwuid(os.getuid()).pw_name
     print('This sets up Entra ID sign-in on this computer for one work account, in three '
           'steps. Each root step runs through sudo, which asks for your password.')
@@ -2065,9 +2074,11 @@ def onboard_system():
     if not confirm('Run setup?'):
         print('Stopped before setup. Run omarchy-himmelblau onboard again to continue.')
         return
+    require_current_login('Stopped before setup')
     step(['/usr/bin/sudo', SELF, 'setup', '--domain', domain, '--user', upn,
           *(['--admin'] if admin else [])], env, 'Setup refused or failed')
     step(['/usr/bin/sudo', SELF, 'doctor'], env, 'doctor found a problem')
+    require_current_login('Setup is done, but do not reboot yet')
     print(f'\nDone. Reboot, sign in as {upn}, and run omarchy-himmelblau onboard there to add '
           'the lock plugin.')
 

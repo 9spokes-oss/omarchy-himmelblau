@@ -951,9 +951,40 @@ class CompanionTest(unittest.TestCase):
     def test_onboard_stops_before_anything_when_omarchys_login_screen_changed(self):
         ran = self.onboard_run(['alice@example.com', 'n', 'y', 'y'])
         with patch.object(m, 'SPLASH', self.base / 'changed-splash'):
-            with self.assertRaisesRegex(m.Error, 'login screen changed.*Nothing changed.*Update omarchy-himmelblau'):
+            with self.assertRaisesRegex(m.Error, 'Nothing changed.*login screen changed.*Update omarchy-himmelblau'):
                 m.onboard()
         self.assertEqual(ran, [])
+
+    def test_onboard_never_advises_a_reboot_into_a_changed_login_screen(self):
+        for change_after, ran_count, message in (('auth-test', 2, 'Stopped before setup'),
+                                                 ('doctor', 4, 'Setup is done, but do not reboot')):
+            with self.subTest(change_after=change_after):
+                ran = self.onboard_run(['alice@example.com', 'n', 'y', 'y'])
+                self.output.seek(0); self.output.truncate(0)
+                splash = m.SPLASH
+                def interactive(argv, env):  # An Omarchy update lands during this step.
+                    ran.append(argv)
+                    if change_after in argv: m.SPLASH = self.base / 'changed-splash'
+                    return True
+                try:
+                    with patch.object(m, 'interactive', interactive):
+                        with self.assertRaisesRegex(m.Error, f'{message}.*login screen changed.*Update omarchy-himmelblau'):
+                            m.onboard()
+                finally:
+                    m.SPLASH = splash
+                self.assertEqual(len(ran), ran_count)
+                self.assertNotIn('Done. Reboot', self.output.getvalue())
+        m.RECOVERY_ACCOUNT.parent.mkdir(parents=True, exist_ok=True)
+        m.RECOVERY_ACCOUNT.write_bytes(b'alice@example.com\nalice\n123456\n')
+        with patch.object(m, 'SPLASH', self.base / 'changed-splash'):
+            with self.assertRaisesRegex(m.Error, 'Setup is done, but do not reboot'):
+                m.onboard()
+
+    def test_setup_does_not_advise_a_reboot_into_a_changed_login_screen(self):
+        with patch.object(m, 'SPLASH', self.base / 'changed-splash'):
+            self.setup()
+        self.assertIn('Do not reboot yet', self.output.getvalue())
+        self.assertNotIn('Reboot to start it', self.output.getvalue())
 
     def test_onboard_changes_nothing_when_declined_and_stops_at_a_failure(self):
         ran = self.onboard_run(['alice@example.com', 'n', 'n'])
