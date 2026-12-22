@@ -786,12 +786,12 @@ def setup(domain, user, admin=False):
         metadata = SYSTEM_LOGIN.stat()
         files.append((SYSTEM_LOGIN, pristine_login, stat.S_IMODE(metadata.st_mode),
                       metadata.st_uid, metadata.st_gid))
-    # A failed setup runs from a live session, so its undo skips the locker check.
-    transact('setup', state, files, expected=seen)
-    reload_units()
     start = ('Do not reboot yet: Omarchy\'s login screen changed since this companion\'s copy was '
              'made, so it would sign in only the work account, with its PIN. Update '
              'omarchy-himmelblau first' if changed_login_files() else 'Reboot to start it')
+    # A failed setup runs from a live session, so its undo skips the locker check.
+    transact('setup', state, files, expected=seen)
+    reload_units()
     print(f'Root setup complete. greetd now reads {GREETD_CONFIG}: the login screen asks who '
           'signs in, and nobody is signed in at boot, local accounts included (Omarchy\'s '
           f'autologin ends). {start}; rollback restores Omarchy\'s login screen.')
@@ -1152,7 +1152,7 @@ def greetd_issues():
 
 def changed_login_files():
     """Omarchy login screen files that differ from those the companion's copy was made from,
-    or can't be read: setup asks after its commit, when a refusal would come too late."""
+    or can't be read."""
     def matches(name, expected):
         try:
             return digest(read(SPLASH / name) or b'') == expected

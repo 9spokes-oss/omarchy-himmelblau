@@ -992,6 +992,12 @@ class CompanionTest(unittest.TestCase):
             m.doctor()
             self.assertIn("login screen changed since the companion's copy was made (greeter)", self.output.getvalue())
 
+    def test_setup_checks_the_login_screen_before_it_commits(self):
+        with patch.object(m, 'changed_login_files', side_effect=m.Error('unreadable pins')):
+            with self.assertRaisesRegex(m.Error, 'unreadable pins'):
+                self.setup()
+        self.assertFalse(m.STATE.exists() or m.PAM.exists() or m.journal_path().exists())
+
     def test_a_failed_reload_does_not_advise_a_reboot(self):
         native = m.run
         def run(argv, **kw):
