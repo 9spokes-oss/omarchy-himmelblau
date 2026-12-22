@@ -243,8 +243,9 @@ later `rollback` still restores what `setup` found.
   the `greeter` user) may stay up.
 - **The plugin** needs a shell restart (no logout), after you update and review it
   yourself; the hook only tells you when.
-- **An unlisted release or a pambase upgrade in the same update**: `rollback` with the new
-  companion, then `setup`. An edited managed file makes `rollback` refuse as well, so put
+- **An unlisted release, or an upgrade in the same update to a supported pambase**:
+  `rollback` with the new companion, then `setup`. `rollback` refuses an unsupported
+  pambase: see [below](#system-pam-and-pambase-upgrades). An edited managed file makes `rollback` refuse as well, so put
   it back as setup wrote it first.
 
 ## System PAM and pambase upgrades

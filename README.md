@@ -197,7 +197,8 @@ sudo omarchy-himmelblau doctor
 Use `setup --help` for the explicit administrator option. Do not clear caches or rejoin
 an existing device to work around a setup failure.
 
-After setup, reboot, sign in with the work account at the new login screen, then
+If setup or `doctor` says Omarchy's login screen changed, don't reboot: update the
+companion first. Otherwise reboot, sign in with the work account at the new login screen, then
 [install the plugin](#install-the-omarchy-plugin) and log out and back in before
 testing the lock. Setup reloads systemd's units but does not restart daemons,
 authenticate, join a tenant or reload sessions. Root `doctor` checks files and sources;
@@ -259,11 +260,12 @@ transaction. It runs from a live desktop unless it replaces the lock PAM service
 log out of every graphical session and run it from a text console (the login screen
 may stay up). `0.7.5` accepts `0.7.0` to `0.7.4`.
 
-It refuses anything else. For an unlisted release, or a pambase upgrade in the same
-update, sign out of every desktop and, from a text console, run
+It refuses anything else. For an unlisted release, or an upgrade in the same update to a
+pambase this companion supports, sign out of every desktop and, from a text console, run
 `sudo omarchy-himmelblau rollback` with the new companion, then `setup`. If a managed file
 was edited, `rollback` refuses too: note your edit, put the file back as setup wrote it,
-then run `upgrade` again. Until `upgrade` runs, `doctor`, `setup`, `repair` and `policy` refuse the old
+then run `upgrade` again. It refuses an unsupported pambase as well: update the companion,
+or [merge by hand](docs/maintenance.md#system-pam-and-pambase-upgrades). Until `upgrade` runs, `doctor`, `setup`, `repair` and `policy` refuse the old
 state and point to it. See [maintenance](docs/maintenance.md#upgrading-between-releases).
 
 ## Install the Omarchy plugin

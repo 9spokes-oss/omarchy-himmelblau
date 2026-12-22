@@ -1151,9 +1151,14 @@ def greetd_issues():
 
 
 def changed_login_files():
-    """Omarchy login screen files that differ from those the companion's copy was made from."""
-    return [name for name, expected in login_pins().items()
-            if digest(read(SPLASH / name) or b'') != expected]
+    """Omarchy login screen files that differ from those the companion's copy was made from,
+    or can't be read: setup asks after its commit, when a refusal would come too late."""
+    def matches(name, expected):
+        try:
+            return digest(read(SPLASH / name) or b'') == expected
+        except (Error, OSError):
+            return False
+    return [name for name, expected in login_pins().items() if not matches(name, expected)]
 
 
 def login_warnings():
@@ -1187,7 +1192,7 @@ def reload_units():
     try:
         run(['/usr/bin/systemctl', 'daemon-reload'], timeout=90)
     except (OSError, subprocess.SubprocessError):
-        print('systemctl daemon-reload failed: run it, or reboot, so greetd reads the change.')
+        print('systemctl daemon-reload failed: run it by hand, so greetd reads the change.')
 
 
 def nss_issues():

@@ -980,6 +980,28 @@ class CompanionTest(unittest.TestCase):
             with self.assertRaisesRegex(m.Error, 'Setup is done, but do not reboot'):
                 m.onboard()
 
+    def test_a_login_screen_file_that_cannot_be_read_counts_as_changed(self):
+        splash = self.base / 'splash'
+        shutil.copytree(ROOT / 'tests/fixtures/splash', splash)
+        shutil.move(splash / 'greeter', self.base / 'elsewhere')
+        (splash / 'greeter').symlink_to(self.base / 'elsewhere')  # read() refuses it.
+        with patch.object(m, 'SPLASH', splash):
+            self.setup()
+            self.assertTrue(m.STATE.exists())
+            self.assertIn('Do not reboot yet', self.output.getvalue())
+            m.doctor()
+            self.assertIn("login screen changed since the companion's copy was made (greeter)", self.output.getvalue())
+
+    def test_a_failed_reload_does_not_advise_a_reboot(self):
+        native = m.run
+        def run(argv, **kw):
+            if argv[-1] == 'daemon-reload': raise OSError('no systemd')
+            return native(argv, **kw)
+        with patch.object(m, 'run', run), patch.object(m, 'SPLASH', self.base / 'changed-splash'):
+            self.setup()
+        self.assertIn('daemon-reload failed', self.output.getvalue())
+        self.assertNotRegex(self.output.getvalue(), r'(?<!not )reboot, so')
+
     def test_setup_does_not_advise_a_reboot_into_a_changed_login_screen(self):
         with patch.object(m, 'SPLASH', self.base / 'changed-splash'):
             self.setup()
