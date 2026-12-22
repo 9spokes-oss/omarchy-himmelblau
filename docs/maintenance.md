@@ -171,16 +171,20 @@ user's configuration.
 
 Releases up to 0.7.3 installed the plugin with `omarchy plugin add`, as a git checkout
 in the plugins folder; `status` refuses that now. From the work account's unlocked
-desktop, move the checkout out of the plugins folder and link the packaged plugin in
-its place in one command, so the shell never sees the folder without a lock plugin:
+desktop, make a link to the packaged plugin, then swap it with the checkout. The swap is
+one atomic rename, so the plugins folder is never without a lock plugin, and the shell
+restarts only if everything before it worked:
 
 ```sh
-cd ~/.config/omarchy/plugins && mv 9spokes.himmelblau-lock ~/himmelblau-lock-checkout && ln -s /usr/share/omarchy-himmelblau/lock-plugin 9spokes.himmelblau-lock
-omarchy-restart-shell
-omarchy-himmelblau status
+test -f /usr/share/omarchy-himmelblau/lock-plugin/manifest.json &&
+  ln -sT /usr/share/omarchy-himmelblau/lock-plugin ~/himmelblau-lock-checkout &&
+  mv --exchange -T ~/himmelblau-lock-checkout ~/.config/omarchy/plugins/9spokes.himmelblau-lock &&
+  omarchy-restart-shell &&
+  omarchy-himmelblau status
 ```
 
-The plugin stays enabled, under the same ID. Delete `~/himmelblau-lock-checkout` once
+`~/himmelblau-lock-checkout` is then the old checkout. The plugin stays enabled, under
+the same ID. Delete `~/himmelblau-lock-checkout` once
 `status` passes and the lock works.
 
 ### Notices
@@ -192,9 +196,10 @@ The plugin stays enabled, under the same ID. Delete `~/himmelblau-lock-checkout`
   machine that is set up, to restart the shell to load the new lock plugin.
 - A PreTransaction hook (`omarchy-himmelblau-remove.hook`, `AbortOnFail`) runs
   `omarchy-himmelblau removal-check` before the companion is removed. It refuses while a
-  setup state or a transaction journal exists, or when it can't read the state
-  directory, and names `rollback` or `recover`: the login screen and the work
-  account's lock run from the package. Upgrades don't trigger it.
+  setup state or a transaction journal exists, while another companion root command
+  runs, or when it can't read the state directory, and names `rollback` or `recover`:
+  the login screen and the work account's lock run from the package. `setup` in turn
+  refuses while pacman runs. Upgrades don't trigger it.
 - A second PostTransaction hook (`omarchy-himmelblau-nss.hook`) runs
   `omarchy-himmelblau restore-nss` after `omarchy-settings` or the companion is
   installed or upgraded. While `/usr/lib/libnss_himmelblau.so.2` exists, it appends
@@ -238,7 +243,10 @@ later `rollback` still restores what `setup` found.
   the `greeter` user) may stay up.
 - **The plugin** needs a shell restart (no logout), after you update and review it
   yourself; the hook only tells you when.
-- **Anything `upgrade` refuses**: `rollback` with the new companion, then `setup`.
+- **An unlisted release, or an upgrade in the same update to a supported pambase**:
+  `rollback` with the new companion, then `setup`. `rollback` refuses an unsupported
+  pambase: see [below](#system-pam-and-pambase-upgrades). An edited managed file makes `rollback` refuse as well, so put
+  it back as setup wrote it first.
 
 ## System PAM and pambase upgrades
 

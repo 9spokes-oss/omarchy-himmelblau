@@ -642,6 +642,7 @@ Item {
     recoveringPIN = false
     recoveryAttempt += 1
     lastRecoveryResult = result
+    enteredPassword = ""
     clearPrompt()
     conversationMessage = "PIN change stopped; it may already have completed. Sign in to check."
     conversationError = result === "failed"
@@ -665,7 +666,9 @@ Item {
   function finishPinRecovery(context, attempt, exitCode) {
     if (context !== pinRecovery) return
     pinRecoveryStopTimer.stop()
+    // A stopped one cleared the field then; since, a new lock may have reused it.
     if (currentPinRecovery(context, attempt)) {
+      enteredPassword = ""
       lastRecoveryResult = exitCode === 0 && context.reportedSuccess ? "success" : "failed"
       conversationMessage = lastRecoveryResult === "success" ? "PIN updated; sign in with the new PIN." : "PIN change failed; sign in to check or retry recovery."
       conversationError = lastRecoveryResult !== "success"

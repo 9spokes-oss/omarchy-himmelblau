@@ -64,6 +64,7 @@ class CompanionTest(unittest.TestCase):
             'STATE': 'state/state.json', 'STOCK_PAM': 'etc/pam.d/omarchy-lock-password',
             'PAM': 'etc/pam.d/omarchy-himmelblau-lock-password',
             'RECOVERY_ACCOUNT': 'etc/omarchy-himmelblau/recovery-account',
+            'PACMAN_LOCK': 'var/lib/pacman/db.lck',
             'PIN_PAM': 'etc/pam.d/omarchy-himmelblau-pin-change',
             'LOCK': 'usr/share/omarchy/shell/plugins/lock/Service.qml',
             'CONFIG': 'etc/himmelblau/himmelblau.conf',
@@ -946,6 +947,72 @@ class CompanionTest(unittest.TestCase):
             ['/usr/bin/sudo', m.SELF, 'setup', '--domain', 'example.com', '--user', 'alice@example.com', '--admin'],
             ['/usr/bin/sudo', m.SELF, 'doctor']])
         self.assertIn('Reboot, sign in as alice@example.com', self.output.getvalue())
+
+    def test_onboard_stops_before_anything_when_omarchys_login_screen_changed(self):
+        ran = self.onboard_run(['alice@example.com', 'n', 'y', 'y'])
+        with patch.object(m, 'SPLASH', self.base / 'changed-splash'):
+            with self.assertRaisesRegex(m.Error, 'Nothing changed.*login screen changed.*Update omarchy-himmelblau'):
+                m.onboard()
+        self.assertEqual(ran, [])
+
+    def test_onboard_never_advises_a_reboot_into_a_changed_login_screen(self):
+        for change_after, ran_count, message in (('auth-test', 2, 'Stopped before setup'),
+                                                 ('doctor', 4, 'Setup is done, but do not reboot')):
+            with self.subTest(change_after=change_after):
+                ran = self.onboard_run(['alice@example.com', 'n', 'y', 'y'])
+                self.output.seek(0); self.output.truncate(0)
+                splash = m.SPLASH
+                def interactive(argv, env):  # An Omarchy update lands during this step.
+                    ran.append(argv)
+                    if change_after in argv: m.SPLASH = self.base / 'changed-splash'
+                    return True
+                try:
+                    with patch.object(m, 'interactive', interactive):
+                        with self.assertRaisesRegex(m.Error, f'{message}.*login screen changed.*Update omarchy-himmelblau'):
+                            m.onboard()
+                finally:
+                    m.SPLASH = splash
+                self.assertEqual(len(ran), ran_count)
+                self.assertNotIn('Done. Reboot', self.output.getvalue())
+        m.RECOVERY_ACCOUNT.parent.mkdir(parents=True, exist_ok=True)
+        m.RECOVERY_ACCOUNT.write_bytes(b'alice@example.com\nalice\n123456\n')
+        with patch.object(m, 'SPLASH', self.base / 'changed-splash'):
+            with self.assertRaisesRegex(m.Error, 'Setup is done, but do not reboot'):
+                m.onboard()
+
+    def test_a_login_screen_file_that_cannot_be_read_counts_as_changed(self):
+        splash = self.base / 'splash'
+        shutil.copytree(ROOT / 'tests/fixtures/splash', splash)
+        shutil.move(splash / 'greeter', self.base / 'elsewhere')
+        (splash / 'greeter').symlink_to(self.base / 'elsewhere')  # read() refuses it.
+        with patch.object(m, 'SPLASH', splash):
+            self.setup()
+            self.assertTrue(m.STATE.exists())
+            self.assertIn('Do not reboot yet', self.output.getvalue())
+            m.doctor()
+            self.assertIn("login screen changed since the companion's copy was made (greeter)", self.output.getvalue())
+
+    def test_setup_checks_the_login_screen_before_it_commits(self):
+        with patch.object(m, 'changed_login_files', side_effect=m.Error('unreadable pins')):
+            with self.assertRaisesRegex(m.Error, 'unreadable pins'):
+                self.setup()
+        self.assertFalse(m.STATE.exists() or m.PAM.exists() or m.journal_path().exists())
+
+    def test_a_failed_reload_does_not_advise_a_reboot(self):
+        native = m.run
+        def run(argv, **kw):
+            if argv[-1] == 'daemon-reload': raise OSError('no systemd')
+            return native(argv, **kw)
+        with patch.object(m, 'run', run), patch.object(m, 'SPLASH', self.base / 'changed-splash'):
+            self.setup()
+        self.assertIn('daemon-reload failed', self.output.getvalue())
+        self.assertNotRegex(self.output.getvalue(), r'(?<!not )reboot, so')
+
+    def test_setup_does_not_advise_a_reboot_into_a_changed_login_screen(self):
+        with patch.object(m, 'SPLASH', self.base / 'changed-splash'):
+            self.setup()
+        self.assertIn('Do not reboot yet', self.output.getvalue())
+        self.assertNotIn('Reboot to start it', self.output.getvalue())
 
     def test_onboard_changes_nothing_when_declined_and_stops_at_a_failure(self):
         ran = self.onboard_run(['alice@example.com', 'n', 'n'])
@@ -2521,6 +2588,32 @@ class CompanionTest(unittest.TestCase):
         m.STATE.parent.chmod(0o700)
         m.unlink_durable(m.STATE)  # What rollback leaves.
         m.removal_check()
+
+    def test_removal_check_refuses_while_a_root_command_runs(self):
+        m.removal_check()
+        self.assertFalse(m.STATE.parent.exists())  # A machine never set up is left as it was.
+        seen = []
+        def checking():  # What setup does before it writes a journal or state.
+            self.assertFalse(m.STATE.exists() or m.journal_path().exists())
+            with self.assertRaisesRegex(m.Error, 'root command is running'):
+                m.removal_check()
+            seen.append(True)
+            return ['stop here']
+        with patch.object(m, 'nss_issues', checking):
+            with self.assertRaisesRegex(m.Error, 'stop here'):
+                self.setup()
+        self.assertEqual(seen, [True])
+        m.removal_check()  # The lock file alone, once the command has ended, refuses nothing.
+
+    def test_setup_refuses_while_pacman_runs(self):
+        m.PACMAN_LOCK.parent.mkdir(parents=True)
+        m.PACMAN_LOCK.touch()
+        with self.assertRaisesRegex(m.Error, 'pacman is running'):
+            self.setup()
+        self.assertFalse(m.STATE.exists() or m.PAM.exists())
+        m.PACMAN_LOCK.unlink()
+        self.setup()
+        self.assertTrue(m.STATE.exists())
 
     def test_removal_hook_runs_the_check_before_removal_only_and_aborts_on_failure(self):
         hook = (ROOT / 'hooks/omarchy-himmelblau-remove.hook').read_text()

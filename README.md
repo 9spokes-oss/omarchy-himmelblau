@@ -27,12 +27,12 @@ dedicated QEMU/KVM labs and one tenant, not support guarantees for every MFA met
 Conditional Access rule or future update. Offline sign-in was checked once: on the
 laptop with 0.7.0, the PIN signed in at the login screen with Wi-Fi off. How long it
 keeps working offline, unlocking the lock offline, and hardware-backed protection are
-not established. Intune and browser SSO were last checked on Omarchy
-4.5; see [Intune/SSO](docs/intune-sso.md).
+not established. Browser SSO worked on the laptop with 0.7.0; Intune was last checked on
+Omarchy 4.5; see [Intune/SSO](docs/intune-sso.md).
 
 Later releases, package and plugin, were upgraded in place on the labs. On one Omarchy
-4.6 laptop the package went through 0.7.1, 0.7.2 and 0.7.3, and the plugin went from
-0.7.0 straight to 0.7.3. With Himmelblau 4.0.11-3 from the AUR, a Hello PIN sign-in after a
+4.6 laptop the package went through 0.7.1, 0.7.2, 0.7.3 and 0.7.4, and the plugin went
+from 0.7.0 to 0.7.3, then to the packaged one in 0.7.4. With Himmelblau 4.0.11-3 from the AUR, a Hello PIN sign-in after a
 Conditional Access sign-in frequency expires asks for MFA again, at the login screen
 and at the lock, and the PIN alone works afterwards.
 
@@ -168,7 +168,9 @@ It asks for the work account, says what it will do, and runs the steps below, ea
 step through `sudo`: `sudo omarchy-himmelblau prepare` (sets `domain` in
 `/etc/himmelblau/himmelblau.conf`, refusing a conflicting one, and enables and starts
 the daemons), the first sign-in, `setup` after a second confirmation, and `doctor`. It
-stops at the first failure; run it again to retry. After the reboot, sign in with the
+stops at the first failure; run it again to retry. It also stops, rather than
+have you reboot, if an Omarchy update has changed the login screen since this companion's
+copy was made: update the companion first. After the reboot, sign in with the
 work account and run `omarchy-himmelblau onboard` again there: it links the lock plugin
 the package installed into the account's plugins folder, enables it, runs `status`, and
 offers the `omarchy update` hook. It never installs packages.
@@ -195,7 +197,8 @@ sudo omarchy-himmelblau doctor
 Use `setup --help` for the explicit administrator option. Do not clear caches or rejoin
 an existing device to work around a setup failure.
 
-After setup, reboot, sign in with the work account at the new login screen, then
+If setup or `doctor` says Omarchy's login screen changed, don't reboot: update the
+companion first. Otherwise reboot, sign in with the work account at the new login screen, then
 [install the plugin](#install-the-omarchy-plugin) and log out and back in before
 testing the lock. Setup reloads systemd's units but does not restart daemons,
 authenticate, join a tenant or reload sessions. Root `doctor` checks files and sources;
@@ -255,11 +258,14 @@ only while every managed file is exactly what that release wrote. It rewrites on
 what changed between the two releases and records the new version, in one journalled
 transaction. It runs from a live desktop unless it replaces the lock PAM service; then
 log out of every graphical session and run it from a text console (the login screen
-may stay up). `0.7.4` accepts `0.7.0` to `0.7.3`.
+may stay up). `0.7.5` accepts `0.7.0` to `0.7.4`.
 
-It refuses anything else: an unlisted release, drift, or a pambase upgrade in the same
-update. Then run `sudo omarchy-himmelblau rollback` with the new companion, then
-`setup`. Until `upgrade` runs, `doctor`, `setup`, `repair` and `policy` refuse the old
+It refuses anything else. For an unlisted release, or an upgrade in the same update to a
+pambase this companion supports, sign out of every desktop and, from a text console, run
+`sudo omarchy-himmelblau rollback` with the new companion, then `setup`. If a managed file
+was edited, `rollback` refuses too: note your edit, put the file back as setup wrote it,
+then run `upgrade` again. It refuses an unsupported pambase as well: update the companion,
+or [merge by hand](docs/maintenance.md#system-pam-and-pambase-upgrades). Until `upgrade` runs, `doctor`, `setup`, `repair` and `policy` refuse the old
 state and point to it. See [maintenance](docs/maintenance.md#upgrading-between-releases).
 
 ## Install the Omarchy plugin
@@ -298,10 +304,12 @@ account, or end the work desktop and use the local recovery account for the rema
 rollback. The unmodified stock PAM locker does **not** authenticate a Himmelblau PIN;
 switching a live work desktop straight back to it can strand the next lock.
 
-From an unlocked session, disable `9spokes.himmelblau-lock`, enable and verify the
-replacement, and restart the shell before `omarchy plugin remove 9spokes.himmelblau-lock`.
+From an unlocked session, disable `9spokes.himmelblau-lock`, enable the replacement and
+restart the shell. Check that the replacement locks and unlocks (with both enabled you
+could be testing either one), then run `omarchy plugin remove 9spokes.himmelblau-lock`.
 Do this before removing the package: the plugin goes with it, and a desktop that still
-has it enabled then doesn't lock at all. Then run `sudo omarchy-himmelblau rollback`.
+has it enabled then doesn't lock at all. Then sign out of every desktop and, from a text
+console as the local administrator, run `sudo omarchy-himmelblau rollback`.
 `pacman` refuses to remove the package until rollback has run (or while a root change is
 unfinished), because the login screen and the lock run from it; upgrades aren't
 affected. The check can't see each account's plugin settings, so switching the lock
@@ -354,7 +362,9 @@ Before root rollback, disable the clone and exit every session loading it. The c
 refuses live or indeterminate graphical sessions by default; the greetd login screen
 may stay up. From independent recovery access, `recover` undoes an interrupted root
 change, restoring each file's exact bytes, owner and mode only if every target is still
-at its journalled before or after value. Root rollback does not remove user clones or
+at its journalled before or after value. Root rollback restores only the files `setup`
+changed. It leaves the `domain` that `prepare` set, the daemons it enabled and the
+`himmelblau` entries in `/etc/nsswitch.conf`, and does not remove user clones or
 hooks, and disabling a plugin leaves loaded code alive until the shell exits. Package
 removal alone does not reverse setup, PIN changes, tenant objects or Himmelblau's
 package hooks.

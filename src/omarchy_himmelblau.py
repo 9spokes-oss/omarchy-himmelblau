@@ -17,7 +17,7 @@ import sys
 import tempfile
 import time
 
-VERSION = '0.7.4'
+VERSION = '0.7.5'
 ASSETS = Path('/usr/share/omarchy-himmelblau')
 COMMAND_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
 OMARCHY_ENV = {'OMARCHY_PATH': '/usr/share/omarchy'}
@@ -25,6 +25,7 @@ STATE = Path('/var/lib/omarchy-himmelblau/state.json')
 SCHEMA = 1  # Persistent state format.
 JOURNAL_FORMAT = 1
 STOCK_PAM = Path('/etc/pam.d/omarchy-lock-password')
+PACMAN_LOCK = Path('/var/lib/pacman/db.lck')  # Exists while pacman runs a transaction.
 SYSTEM_AUTH = Path('/etc/pam.d/system-auth')  # Owned: patched from its baseline (below).
 SYSTEM_LOGIN = Path('/etc/pam.d/system-login')  # Watched: must stay pristine pambase.
 # system-auth baselines: pristine pambase, or Omarchy's install-time lockout tuning of it
@@ -525,6 +526,22 @@ def exclusive(function):
     return wrapper
 
 
+def root_command_running():
+    """Whether another command holds exclusive()'s lock. Creates nothing. A command that
+    starts right after this answer is setup's PACMAN_LOCK check's to refuse."""
+    try:
+        fd = os.open(STATE.parent / '.lock', os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
+
+
 def owner():
     """Owner of every file and directory the companion writes (root in production)."""
     return os.geteuid(), os.getegid()
@@ -702,6 +719,10 @@ def setup(domain, user, admin=False):
         doctor()
         print('Already set up; no changes')
         return
+    # pacman's removal check may have passed just before this command took its lock.
+    if PACMAN_LOCK.exists():
+        raise Error(f'pacman is running, and may be removing this package. Run setup again when '
+                    f'it has finished (if none is running, {PACMAN_LOCK} is left from a crash)')
     # Before any check: every file setup may write or delete, as it is now.
     seen = snapshot([RECOVERY_ACCOUNT, PAM, PIN_PAM, GREETD_CONFIG, GREETD_DROPIN, SYSTEM_AUTH,
                      SYSTEM_LOGIN, CONFIG, SUDOERS, *map(pacnew, (SYSTEM_AUTH, SYSTEM_LOGIN))])
@@ -765,12 +786,15 @@ def setup(domain, user, admin=False):
         metadata = SYSTEM_LOGIN.stat()
         files.append((SYSTEM_LOGIN, pristine_login, stat.S_IMODE(metadata.st_mode),
                       metadata.st_uid, metadata.st_gid))
+    start = ('Do not reboot yet: Omarchy\'s login screen changed since this companion\'s copy was '
+             'made, so it would sign in only the work account, with its PIN. Update '
+             'omarchy-himmelblau first' if changed_login_files() else 'Reboot to start it')
     # A failed setup runs from a live session, so its undo skips the locker check.
     transact('setup', state, files, expected=seen)
     reload_units()
     print(f'Root setup complete. greetd now reads {GREETD_CONFIG}: the login screen asks who '
           'signs in, and nobody is signed in at boot, local accounts included (Omarchy\'s '
-          'autologin ends). Reboot to start it; rollback restores Omarchy\'s login screen.')
+          f'autologin ends). {start}; rollback restores Omarchy\'s login screen.')
 
 
 @exclusive
@@ -1126,6 +1150,17 @@ def greetd_issues():
     return []
 
 
+def changed_login_files():
+    """Omarchy login screen files that differ from those the companion's copy was made from,
+    or can't be read."""
+    def matches(name, expected):
+        try:
+            return digest(read(SPLASH / name) or b'') == expected
+        except (Error, OSError):
+            return False
+    return [name for name, expected in login_pins().items() if not matches(name, expected)]
+
+
 def login_warnings():
     """Safe but degraded login states, for doctor to report without failing."""
     warnings = []
@@ -1139,8 +1174,7 @@ def login_warnings():
     except (Error, OSError):
         warnings.append('Could not check the running greetd')
     try:
-        changed = [name for name, expected in login_pins().items()
-                   if digest(read(SPLASH / name) or b'') != expected]
+        changed = changed_login_files()
     except (Error, OSError):
         changed = []  # login_issues reports it.
     if changed:
@@ -1158,7 +1192,7 @@ def reload_units():
     try:
         run(['/usr/bin/systemctl', 'daemon-reload'], timeout=90)
     except (OSError, subprocess.SubprocessError):
-        print('systemctl daemon-reload failed: run it, or reboot, so greetd reads the change.')
+        print('systemctl daemon-reload failed: run it by hand, so greetd reads the change.')
 
 
 def nss_issues():
@@ -1469,6 +1503,9 @@ def removal_check():
     except (Error, OSError) as error:
         raise Error(f'omarchy-himmelblau: cannot check the setup ({error}); run sudo '
                     'omarchy-himmelblau doctor before removing the package') from None
+    if root_command_running():
+        raise Error('omarchy-himmelblau: another omarchy-himmelblau root command is running. '
+                    'Let it finish, then try removing the package again')
     if journal_path().exists() or journal_path().is_symlink():
         raise Error('omarchy-himmelblau: a root change was interrupted. Run sudo '
                     'omarchy-himmelblau recover, then rollback, before removing the package')
@@ -1994,6 +2031,7 @@ def onboard():
         return
     upn, _, uid = recorded.decode('ascii').splitlines()[:3]
     if int(uid) != os.getuid():
+        require_current_login('Setup is done, but do not reboot yet')
         print(f'Setup is done for {upn}. Reboot if you have not since setup, sign in as {upn} '
               'at the login screen, and run omarchy-himmelblau onboard there. To check the '
               'setup first: sudo omarchy-himmelblau doctor')
@@ -2001,7 +2039,20 @@ def onboard():
     onboard_plugin(upn)
 
 
+def require_current_login(so_far):
+    """onboard ends with a reboot. While Omarchy's login screen differs from the one the
+    companion's copy was made from, that would leave the local administrator no graphical
+    sign-in and the work account only its PIN, so stop there. setup itself allows it."""
+    changed = changed_login_files()
+    if changed:
+        raise Error(f'{so_far}: Omarchy\'s login screen changed ({", ".join(changed)}) since this '
+                    'companion\'s copy was made, so at the next boot it would sign in only the '
+                    'work account, with its PIN. Update omarchy-himmelblau, then run '
+                    'omarchy-himmelblau onboard again')
+
+
 def onboard_system():
+    require_current_login('Nothing changed')
     local = pwd.getpwuid(os.getuid()).pw_name
     print('This sets up Entra ID sign-in on this computer for one work account, in three '
           'steps. Each root step runs through sudo, which asks for your password.')
@@ -2028,9 +2079,11 @@ def onboard_system():
     if not confirm('Run setup?'):
         print('Stopped before setup. Run omarchy-himmelblau onboard again to continue.')
         return
+    require_current_login('Stopped before setup')
     step(['/usr/bin/sudo', SELF, 'setup', '--domain', domain, '--user', upn,
           *(['--admin'] if admin else [])], env, 'Setup refused or failed')
     step(['/usr/bin/sudo', SELF, 'doctor'], env, 'doctor found a problem')
+    require_current_login('Setup is done, but do not reboot yet')
     print(f'\nDone. Reboot, sign in as {upn}, and run omarchy-himmelblau onboard there to add '
           'the lock plugin.')
 
