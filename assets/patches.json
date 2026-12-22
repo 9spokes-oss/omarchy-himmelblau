@@ -7,7 +7,7 @@
   "lock-conversation": {
     "filename": "Service.qml",
     "before": "62ee28db8469fe7e57d0b2f950077c483778416402a2ff0d2c06c3c8bf06fe3c",
-    "after": "57fae69c73d258732183c9513f9f59de05f3e3fae4d0c709d3f9f3a81fd87a73"
+    "after": "4810c819671853d48c59e6db3cc45df007e2a0779d4d950a7e243224b259e6f4"
   },
   "lock-view": {
     "filename": "LockView.qml",
@@ -70,12 +70,12 @@
       "manifest.json": "a4a277bf1a07d320794539bd830e721e8b70ce8e96f2fbd4113c57e4b36de134",
       "plugin/UPSTREAM-LICENSE": "717ba1949502290f8e47688ae2e323acd06c8ca47aec9f7596b15f678c1af4a2",
       "plugin/generate.py": "ecdb4e78bff76963ad8011855a4f6eb80029ea1058f02b066c9f45523b3fdc68",
-      "plugin/Service.qml": "57fae69c73d258732183c9513f9f59de05f3e3fae4d0c709d3f9f3a81fd87a73",
+      "plugin/Service.qml": "4810c819671853d48c59e6db3cc45df007e2a0779d4d950a7e243224b259e6f4",
       "plugin/LockView.qml": "86021dde28425feb3635230dd54d9ad47d8bf69c875500056122c70fdacbab2c",
       "plugin/FingerprintModel.js": "6684762de3e3b88445a165344a9093e8faedb0647137199f16ffd1861db6f87c",
       "plugin/poster.sh": "4941c8ae143a0ed0b226a6c54e1f94cbdd5937907cc01d0d0866c0cf34d916df",
       "plugin/LICENSE": "c9d4e8860cd7799a02e3dd574556afd4a3740aa340eb645134dc4c78a59b441c",
-      "plugin/provenance.json": "ee8068be62f5a675e71b21260a872246a0ca73777a77dd99894df3304b11c76b"
+      "plugin/provenance.json": "cff946a034956f5eb4aa9c41e542b361cde72704fb12faf83c14030ea5a316c5"
     }
   }
 }

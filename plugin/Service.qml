@@ -642,6 +642,7 @@ Item {
     recoveringPIN = false
     recoveryAttempt += 1
     lastRecoveryResult = result
+    enteredPassword = ""
     clearPrompt()
     conversationMessage = "PIN change stopped; it may already have completed. Sign in to check."
     conversationError = result === "failed"
@@ -680,6 +681,8 @@ Item {
     recoveringPIN = false
     pinRecovery = null
     authenticatingPassword = false
+    // The field stays read-only until here, so this drops only an unsent answer.
+    enteredPassword = ""
     clearPrompt()
     context.destroy()
     // PIN replacement success NEVER unlocks. A new authentication is required.

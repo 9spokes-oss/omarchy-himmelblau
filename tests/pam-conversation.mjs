@@ -351,6 +351,34 @@ assert.equal(s.pinRecoveryStopTimer.running, false);
 s.submitPassword('dummy-pin');
 assert.equal(s.passwordPam.starts, 1);
 
+// However a PIN change ends, half-typed text never stays in the field for the next sign-in.
+for (const end of [
+  () => s.cancelPasswordAttempt(),
+  () => s.idlePromptTriggered(),
+  () => recovery.line({ type: 'prompt' }),
+  () => {},
+]) {
+  s = harness();
+  s.beginPinRecovery();
+  recovery = s.pinRecovery;
+  recovery.running = true;
+  recovery.line({ type: 'prompt', visible: false, text: 'New PIN:' });
+  s.enteredPassword = 'half-typed';
+  end();
+  recovery.exit(1);
+  assert.equal(s.pinRecovery, null);
+  assert.equal(s.enteredPassword, '');
+}
+// Cleared at the stop, not only once the helper has exited.
+s = harness();
+s.beginPinRecovery();
+recovery = s.pinRecovery;
+recovery.running = true;
+recovery.line({ type: 'prompt', visible: false, text: 'New PIN:' });
+s.enteredPassword = 'half-typed';
+s.cancelPasswordAttempt();
+assert.equal(s.enteredPassword, '');
+
 // The helper sends at most 256 messages; its result line is not one of them.
 s = harness();
 s.beginPinRecovery();
