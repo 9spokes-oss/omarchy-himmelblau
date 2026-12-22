@@ -64,6 +64,7 @@ class CompanionTest(unittest.TestCase):
             'STATE': 'state/state.json', 'STOCK_PAM': 'etc/pam.d/omarchy-lock-password',
             'PAM': 'etc/pam.d/omarchy-himmelblau-lock-password',
             'RECOVERY_ACCOUNT': 'etc/omarchy-himmelblau/recovery-account',
+            'PACMAN_LOCK': 'var/lib/pacman/db.lck',
             'PIN_PAM': 'etc/pam.d/omarchy-himmelblau-pin-change',
             'LOCK': 'usr/share/omarchy/shell/plugins/lock/Service.qml',
             'CONFIG': 'etc/himmelblau/himmelblau.conf',
@@ -946,6 +947,13 @@ class CompanionTest(unittest.TestCase):
             ['/usr/bin/sudo', m.SELF, 'setup', '--domain', 'example.com', '--user', 'alice@example.com', '--admin'],
             ['/usr/bin/sudo', m.SELF, 'doctor']])
         self.assertIn('Reboot, sign in as alice@example.com', self.output.getvalue())
+
+    def test_onboard_stops_before_anything_when_omarchys_login_screen_changed(self):
+        ran = self.onboard_run(['alice@example.com', 'n', 'y', 'y'])
+        with patch.object(m, 'SPLASH', self.base / 'changed-splash'):
+            with self.assertRaisesRegex(m.Error, 'login screen changed.*Nothing changed.*Update omarchy-himmelblau'):
+                m.onboard()
+        self.assertEqual(ran, [])
 
     def test_onboard_changes_nothing_when_declined_and_stops_at_a_failure(self):
         ran = self.onboard_run(['alice@example.com', 'n', 'n'])
@@ -2521,6 +2529,32 @@ class CompanionTest(unittest.TestCase):
         m.STATE.parent.chmod(0o700)
         m.unlink_durable(m.STATE)  # What rollback leaves.
         m.removal_check()
+
+    def test_removal_check_refuses_while_a_root_command_runs(self):
+        m.removal_check()
+        self.assertFalse(m.STATE.parent.exists())  # A machine never set up is left as it was.
+        seen = []
+        def checking():  # What setup does before it writes a journal or state.
+            self.assertFalse(m.STATE.exists() or m.journal_path().exists())
+            with self.assertRaisesRegex(m.Error, 'root command is running'):
+                m.removal_check()
+            seen.append(True)
+            return ['stop here']
+        with patch.object(m, 'nss_issues', checking):
+            with self.assertRaisesRegex(m.Error, 'stop here'):
+                self.setup()
+        self.assertEqual(seen, [True])
+        m.removal_check()  # The lock file alone, once the command has ended, refuses nothing.
+
+    def test_setup_refuses_while_pacman_runs(self):
+        m.PACMAN_LOCK.parent.mkdir(parents=True)
+        m.PACMAN_LOCK.touch()
+        with self.assertRaisesRegex(m.Error, 'pacman is running'):
+            self.setup()
+        self.assertFalse(m.STATE.exists() or m.PAM.exists())
+        m.PACMAN_LOCK.unlink()
+        self.setup()
+        self.assertTrue(m.STATE.exists())
 
     def test_removal_hook_runs_the_check_before_removal_only_and_aborts_on_failure(self):
         hook = (ROOT / 'hooks/omarchy-himmelblau-remove.hook').read_text()

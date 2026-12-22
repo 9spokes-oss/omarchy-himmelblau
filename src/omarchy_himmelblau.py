@@ -25,6 +25,7 @@ STATE = Path('/var/lib/omarchy-himmelblau/state.json')
 SCHEMA = 1  # Persistent state format.
 JOURNAL_FORMAT = 1
 STOCK_PAM = Path('/etc/pam.d/omarchy-lock-password')
+PACMAN_LOCK = Path('/var/lib/pacman/db.lck')  # Exists while pacman runs a transaction.
 SYSTEM_AUTH = Path('/etc/pam.d/system-auth')  # Owned: patched from its baseline (below).
 SYSTEM_LOGIN = Path('/etc/pam.d/system-login')  # Watched: must stay pristine pambase.
 # system-auth baselines: pristine pambase, or Omarchy's install-time lockout tuning of it
@@ -525,6 +526,22 @@ def exclusive(function):
     return wrapper
 
 
+def root_command_running():
+    """Whether another command holds exclusive()'s lock. Creates nothing. A command that
+    starts right after this answer is setup's PACMAN_LOCK check's to refuse."""
+    try:
+        fd = os.open(STATE.parent / '.lock', os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
+
+
 def owner():
     """Owner of every file and directory the companion writes (root in production)."""
     return os.geteuid(), os.getegid()
@@ -702,6 +719,10 @@ def setup(domain, user, admin=False):
         doctor()
         print('Already set up; no changes')
         return
+    # pacman's removal check may have passed just before this command took its lock.
+    if PACMAN_LOCK.exists():
+        raise Error(f'pacman is running, and may be removing this package. Run setup again when '
+                    f'it has finished (if none is running, {PACMAN_LOCK} is left from a crash)')
     # Before any check: every file setup may write or delete, as it is now.
     seen = snapshot([RECOVERY_ACCOUNT, PAM, PIN_PAM, GREETD_CONFIG, GREETD_DROPIN, SYSTEM_AUTH,
                      SYSTEM_LOGIN, CONFIG, SUDOERS, *map(pacnew, (SYSTEM_AUTH, SYSTEM_LOGIN))])
@@ -1126,6 +1147,12 @@ def greetd_issues():
     return []
 
 
+def changed_login_files():
+    """Omarchy login screen files that differ from those the companion's copy was made from."""
+    return [name for name, expected in login_pins().items()
+            if digest(read(SPLASH / name) or b'') != expected]
+
+
 def login_warnings():
     """Safe but degraded login states, for doctor to report without failing."""
     warnings = []
@@ -1139,8 +1166,7 @@ def login_warnings():
     except (Error, OSError):
         warnings.append('Could not check the running greetd')
     try:
-        changed = [name for name, expected in login_pins().items()
-                   if digest(read(SPLASH / name) or b'') != expected]
+        changed = changed_login_files()
     except (Error, OSError):
         changed = []  # login_issues reports it.
     if changed:
@@ -1469,6 +1495,9 @@ def removal_check():
     except (Error, OSError) as error:
         raise Error(f'omarchy-himmelblau: cannot check the setup ({error}); run sudo '
                     'omarchy-himmelblau doctor before removing the package') from None
+    if root_command_running():
+        raise Error('omarchy-himmelblau: another omarchy-himmelblau root command is running. '
+                    'Let it finish, then try removing the package again')
     if journal_path().exists() or journal_path().is_symlink():
         raise Error('omarchy-himmelblau: a root change was interrupted. Run sudo '
                     'omarchy-himmelblau recover, then rollback, before removing the package')
@@ -2002,6 +2031,14 @@ def onboard():
 
 
 def onboard_system():
+    changed = changed_login_files()
+    if changed:
+        # setup itself allows this: the fallback still takes a Hello PIN. But the reboot
+        # onboard ends with would leave no graphical sign-in for the local administrator.
+        raise Error(f'Omarchy\'s login screen changed ({", ".join(changed)}) since this '
+                    'companion\'s copy was made, so after setup it would sign in only the work '
+                    'account, with its PIN. Nothing changed. Update omarchy-himmelblau, then run '
+                    'omarchy-himmelblau onboard again')
     local = pwd.getpwuid(os.getuid()).pw_name
     print('This sets up Entra ID sign-in on this computer for one work account, in three '
           'steps. Each root step runs through sudo, which asks for your password.')
