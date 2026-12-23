@@ -1329,10 +1329,10 @@ def root_issues(state, *, in_transaction=False):
 def doctor():
     state = load_state()
     issues = root_issues(state)
+    for warning in login_warnings():  # First: a changed lock source must not hide them.
+        print(f'Warning: {warning}')
     if issues:
         raise Error('\n'.join(issues))
-    for warning in login_warnings():
-        print(f'Warning: {warning}')
     print('Managed root files and upstream sources match.')
 
 
@@ -1539,9 +1539,17 @@ def upgrade_notice():
             say(f'the work sign-in setup is from {version}, which this companion cannot upgrade. '
                 'Run sudo omarchy-himmelblau rollback, then setup')
             return
-        if version != VERSION:
+        pending = version != VERSION
+        if changed_login_files():
+            say('this release is made for a different Omarchy version. Do not log out or reboot '
+                'yet: until both match, the login screen signs in only the work account, with '
+                f'its PIN. {UPDATE_BOTH}' + (', then run sudo omarchy-himmelblau upgrade'
+                                            if pending else ''))
+            return
+        if pending:
             say(f'the work sign-in setup is from {version}. Run sudo omarchy-himmelblau upgrade '
-                'before rebooting (omarchy update runs it if its post-update hook is installed)')
+                'before rebooting (omarchy update\'s post-update hook does it, if installed, but '
+                'not after an AUR upgrade, which comes later)')
         say('restart the shell (omarchy-restart-shell) from an unlocked desktop, or log out '
             'and back in, to load this release\'s lock plugin')
     except Exception as error:  # A notice must never fail the package transaction.

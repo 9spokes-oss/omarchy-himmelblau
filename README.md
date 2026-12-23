@@ -254,10 +254,15 @@ Anything it can't do appears in the update output and as a desktop notification.
 `pacman` hook also prints the step left after any companion upgrade, including a plain
 `pacman -Syu`.
 
-Without the hook, after upgrading the package run `sudo omarchy-himmelblau upgrade`,
+`omarchy update` upgrades AUR packages after it runs the hook. So with the companion from
+the AUR, or without the hook, after upgrading the package run `sudo omarchy-himmelblau upgrade`,
 then, from an unlocked desktop, `omarchy-restart-shell` (or log out and back in) and
 `omarchy-himmelblau status`. Until the shell restarts, it keeps running the lock plugin
-it loaded, as it does for Omarchy's own lock after an Omarchy update.
+it loaded, as it does for Omarchy's own lock after an Omarchy update. In that AUR order the
+hook still sees the old companion and may say that Omarchy's files changed.
+
+Don't log out or reboot while Omarchy and the companion don't match (`doctor` says so):
+the login screen would sign in only the work account, with its PIN.
 
 `upgrade` accepts state from an earlier release listed in `assets/patches.json`, and
 only while every managed file is exactly what that release wrote. It rewrites only
