@@ -157,8 +157,9 @@ missing.
 
 ### First sign-in and setup
 
-The short way: install `himmelblau` and `omarchy-himmelblau`, then run this as the
-local administrator, in a terminal on the desktop:
+The short way: install `himmelblau` and `omarchy-himmelblau`, then, as the local
+administrator, open **Work Account Setup** from the app launcher. It's a terminal
+wizard; to start it from a terminal instead:
 
 ```sh
 omarchy-himmelblau onboard
@@ -170,10 +171,14 @@ step through `sudo`: `sudo omarchy-himmelblau prepare` (sets `domain` in
 the daemons), the first sign-in, `setup` after a second confirmation, and `doctor`. It
 stops at the first failure; run it again to retry. It also stops, rather than
 have you reboot, if an Omarchy update has changed the login screen since this companion's
-copy was made: update the companion first. After the reboot, sign in with the
-work account and run `omarchy-himmelblau onboard` again there: it links the lock plugin
-the package installed into the account's plugins folder, enables it, runs `status`, and
-offers the `omarchy update` hook. It never installs packages.
+copy was made: update the companion first. It never installs packages.
+
+After the reboot, sign in with the work account. A notification, **Finish setting up
+your lock**, opens the wizard again there (or run `omarchy-himmelblau onboard`): it links
+the lock plugin the package installed into the account's plugins folder, enables it, runs
+`status`, and offers the `omarchy update` hook. The notification comes back at each
+sign-in while that plugin is off. `/etc/xdg/autostart/omarchy-himmelblau.desktop` runs the
+check, which changes nothing and does nothing for other accounts.
 
 The steps by hand: before setup, the account must have signed in once through Himmelblau: until then
 Himmelblau answers a name lookup with a computed entry but not the reverse lookup, and
@@ -258,7 +263,7 @@ only while every managed file is exactly what that release wrote. It rewrites on
 what changed between the two releases and records the new version, in one journalled
 transaction. It runs from a live desktop unless it replaces the lock PAM service; then
 log out of every graphical session and run it from a text console (the login screen
-may stay up). `0.7.5` accepts `0.7.0` to `0.7.4`.
+may stay up). `0.8.0` accepts `0.7.0` to `0.7.5`.
 
 It refuses anything else. For an unlisted release, or an upgrade in the same update to a
 pambase this companion supports, sign out of every desktop and, from a text console, run

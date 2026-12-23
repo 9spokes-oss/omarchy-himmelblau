@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Work account lock reminder
+Comment=Reminds the work account to finish setting up its lock; does nothing for anyone else
+Exec=/usr/bin/omarchy-himmelblau onboard-notice
+NoDisplay=true
