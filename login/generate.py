@@ -17,7 +17,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/fixtures/splash'
-UPSTREAM = '6b6da2112e2a08afdd92313d41f02ba011beeaa1'  # v4.6.0
+UPSTREAM = 'ce72105dcd52e2708d291c824a55683700d11928'  # v4.6.2
 STOCK = '/usr/share/omarchy/default/splash'
 TREE = '/usr/lib/omarchy-himmelblau/login'
 RECOVERY_ACCOUNT = '/etc/omarchy-himmelblau/recovery-account'

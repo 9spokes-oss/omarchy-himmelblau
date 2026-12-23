@@ -63,6 +63,8 @@ GREETD_DROPIN = Path('/etc/systemd/system/greetd.service.d/90-omarchy-himmelblau
 GREETD_EXEC = f'/usr/bin/greetd --config {GREETD_CONFIG}'
 LOGIN = Path('/usr/lib/omarchy-himmelblau/login')
 SPLASH = Path('/usr/share/omarchy/default/splash')
+# Omarchy's files are pinned by hash, so either package may be the older one.
+UPDATE_BOTH = 'Update Omarchy and omarchy-himmelblau'
 GREETD_CONFIG_CONTENT = b'''# omarchy-himmelblau's greetd configuration, managed by omarchy-himmelblau setup.
 # greetd.service.d/90-omarchy-himmelblau.conf points greetd here: config.toml, which
 # omarchy-system-login writes, is not read. No initial_session: nobody is signed in at
@@ -250,7 +252,7 @@ def older_release(version):
 def supported_source_hash(name, data):
     info = manifest(name)
     if digest(data) not in (info['before'], info['after']):
-        raise Error(f'Unsupported upstream source for {name}; refusing drift')
+        raise Error(f'Unsupported upstream source for {name}; refusing drift. {UPDATE_BOTH}')
     return info['after']
 
 
@@ -260,7 +262,7 @@ def patch_source(name, data):
     if actual == info['after']:
         return data  # Known patched source: adopt, never pretend it was pristine.
     if actual != info['before']:
-        raise Error(f'Unsupported upstream source for {name}; refusing drift')
+        raise Error(f'Unsupported upstream source for {name}; refusing drift. {UPDATE_BOTH}')
     with tempfile.TemporaryDirectory(prefix='omarchy-himmelblau-') as work:
         target = Path(work) / info['filename']
         target.write_bytes(data)
@@ -1186,7 +1188,7 @@ def login_warnings():
         warnings.append(f'Omarchy\'s login screen changed since the companion\'s copy was made '
                         f'({", ".join(changed)}), so the login screen is Omarchy\'s own for '
                         f'{account or "the first account"}: PIN sign-in only, no MFA, PIN '
-                        'enrolment or other accounts. Update omarchy-himmelblau')
+                        f'enrolment or other accounts. {UPDATE_BOTH}')
     return warnings
 
 
@@ -1320,17 +1322,17 @@ def root_issues(state, *, in_transaction=False):
                 raise Error('Missing source')
             supported_source_hash(name, data)
         except Error:
-            issues.append(f'Unsupported current source: {path}')
+            issues.append(f'Unsupported current source: {path}. {UPDATE_BOTH}')
     return issues
 
 
 def doctor():
     state = load_state()
     issues = root_issues(state)
+    for warning in login_warnings():  # First: a changed lock source must not hide them.
+        print(f'Warning: {warning}')
     if issues:
         raise Error('\n'.join(issues))
-    for warning in login_warnings():
-        print(f'Warning: {warning}')
     print('Managed root files and upstream sources match.')
 
 
@@ -1537,9 +1539,17 @@ def upgrade_notice():
             say(f'the work sign-in setup is from {version}, which this companion cannot upgrade. '
                 'Run sudo omarchy-himmelblau rollback, then setup')
             return
-        if version != VERSION:
+        pending = version != VERSION
+        if changed_login_files():
+            say('this release is made for a different Omarchy version. Do not log out or reboot '
+                'yet: until both match, the login screen signs in only the work account, with '
+                f'its PIN. {UPDATE_BOTH}' + (', then run sudo omarchy-himmelblau upgrade'
+                                            if pending else ''))
+            return
+        if pending:
             say(f'the work sign-in setup is from {version}. Run sudo omarchy-himmelblau upgrade '
-                'before rebooting (omarchy update runs it if its post-update hook is installed)')
+                'before rebooting (omarchy update\'s post-update hook does it, if installed, but '
+                'not after an AUR upgrade, which comes later)')
         say('restart the shell (omarchy-restart-shell) from an unlocked desktop, or log out '
             'and back in, to load this release\'s lock plugin')
     except Exception as error:  # A notice must never fail the package transaction.
@@ -1959,7 +1969,7 @@ def fixed_plugin_files():
         target = LOCK.parent / name
         data = read(target)
         if data is None or digest(data) != wanted:
-            raise Error('Unsupported installed Omarchy lock source for fixed plugin')
+            raise Error(f'Unsupported installed Omarchy lock source for fixed plugin. {UPDATE_BOTH}')
     return info
 
 
@@ -2089,7 +2099,7 @@ def require_current_login(so_far):
     if changed:
         raise Error(f'{so_far}: Omarchy\'s login screen changed ({", ".join(changed)}) since this '
                     'companion\'s copy was made, so at the next boot it would sign in only the '
-                    'work account, with its PIN. Update omarchy-himmelblau, then run '
+                    f'work account, with its PIN. {UPDATE_BOTH}, then run '
                     'omarchy-himmelblau onboard again')
 
 

@@ -952,7 +952,7 @@ class CompanionTest(unittest.TestCase):
     def test_onboard_stops_before_anything_when_omarchys_login_screen_changed(self):
         ran = self.onboard_run(['alice@example.com', 'n', 'y', 'y'])
         with patch.object(m, 'SPLASH', self.base / 'changed-splash'):
-            with self.assertRaisesRegex(m.Error, 'Nothing changed.*login screen changed.*Update omarchy-himmelblau'):
+            with self.assertRaisesRegex(m.Error, 'Nothing changed.*login screen changed.*Update Omarchy and omarchy-himmelblau'):
                 m.onboard()
         self.assertEqual(ran, [])
 
@@ -969,7 +969,7 @@ class CompanionTest(unittest.TestCase):
                     return True
                 try:
                     with patch.object(m, 'interactive', interactive):
-                        with self.assertRaisesRegex(m.Error, f'{message}.*login screen changed.*Update omarchy-himmelblau'):
+                        with self.assertRaisesRegex(m.Error, f'{message}.*login screen changed.*Update Omarchy and omarchy-himmelblau'):
                             m.onboard()
                 finally:
                     m.SPLASH = splash
@@ -2720,6 +2720,25 @@ class CompanionTest(unittest.TestCase):
         m.journal_path().unlink()
         m.STATE.write_text('not json')
         self.assertIn('could not check the setup', self.notice())
+
+    def test_mismatched_omarchy_warns_against_logging_out(self):
+        self.setup()
+        with patch.object(m, 'SPLASH', self.base / 'changed-splash'):
+            notice = self.notice()
+            self.assertIn('Do not log out or reboot yet', notice)
+            self.assertNotIn('restart the shell', notice)
+            self.assertNotIn('run sudo omarchy-himmelblau upgrade', notice)
+            state = m.load_state(); state['version'] = '0.0.9'; m.save_state(state)
+            manifest = m.manifest
+            with patch.object(m, 'manifest', lambda name: {'0.0.9': {'lock-pam': 'b' * 64}} if name == 'releases' else manifest(name)):
+                self.assertIn('Update Omarchy and omarchy-himmelblau, then run sudo omarchy-himmelblau upgrade', self.notice())
+            state['version'] = m.VERSION; m.save_state(state)
+            # doctor reports the login screen even when the lock source changed too.
+            before = len(m.sys.stdout.getvalue())
+            m.LOCK.write_bytes(b'changed')
+            with self.assertRaisesRegex(m.Error, 'Unsupported current source.*Update Omarchy and omarchy-himmelblau'):
+                m.doctor()
+            self.assertIn("Omarchy's login screen changed", m.sys.stdout.getvalue()[before:].replace("\\'", "'"))
 
     def test_status_says_when_the_lock_service_waits_for_a_root_upgrade(self):
         self.setup()

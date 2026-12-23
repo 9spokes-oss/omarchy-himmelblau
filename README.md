@@ -13,7 +13,8 @@ sign-in conversation, and an explicit system setup command that routes the greet
 login through both. Keep a local recovery account and an independent console when
 changing authentication.
 
-This release supports only Omarchy 4.6 (greetd and its Quickshell login screen). A
+This release needs Omarchy 4.6.2: it checks Omarchy's lock and login screen files by hash,
+and 4.6.2 changed one of each. Update Omarchy and the companion together. A
 machine set up with 0.6.x on Omarchy 4.5 is not upgraded: run `sudo omarchy-himmelblau
 rollback` with the 0.6.x companion on 4.5, update Omarchy, then set up again with this
 release.
@@ -122,8 +123,8 @@ configuration (another drop-in or an edited unit wins), and warns when the runni
 greetd predates setup. The copy pins the Omarchy files it was made from
 (`upstream.sha256`). When an Omarchy update changes one, the copy runs Omarchy's own
 greeter instead, for the configured work account: a Hello PIN still signs in, but MFA,
-PIN enrolment and other accounts don't. `doctor` warns and names the files; update the
-companion.
+PIN enrolment and other accounts don't. `doctor` warns and names the files; update
+Omarchy and the companion.
 
 At the login screen, type the account (the work UPN, or a local account's name) and
 press Enter, then answer each prompt. PAM's prompt is the field's placeholder; secrets
@@ -171,7 +172,7 @@ step through `sudo`: `sudo omarchy-himmelblau prepare` (sets `domain` in
 the daemons), the first sign-in, `setup` after a second confirmation, and `doctor`. It
 stops at the first failure; run it again to retry. It also stops, rather than
 have you reboot, if an Omarchy update has changed the login screen since this companion's
-copy was made: update the companion first. It never installs packages.
+copy was made: update Omarchy and the companion first. It never installs packages.
 
 After the reboot, sign in with the work account. A notification, **Finish setting up
 your lock**, opens the wizard again there (or run `omarchy-himmelblau onboard`): it links
@@ -253,10 +254,15 @@ Anything it can't do appears in the update output and as a desktop notification.
 `pacman` hook also prints the step left after any companion upgrade, including a plain
 `pacman -Syu`.
 
-Without the hook, after upgrading the package run `sudo omarchy-himmelblau upgrade`,
+`omarchy update` upgrades AUR packages after it runs the hook. So with the companion from
+the AUR, or without the hook, after upgrading the package run `sudo omarchy-himmelblau upgrade`,
 then, from an unlocked desktop, `omarchy-restart-shell` (or log out and back in) and
 `omarchy-himmelblau status`. Until the shell restarts, it keeps running the lock plugin
-it loaded, as it does for Omarchy's own lock after an Omarchy update.
+it loaded, as it does for Omarchy's own lock after an Omarchy update. In that AUR order the
+hook still sees the old companion and may say that Omarchy's files changed.
+
+Don't log out or reboot while Omarchy and the companion don't match (`doctor` says so):
+the login screen would sign in only the work account, with its PIN.
 
 `upgrade` accepts state from an earlier release listed in `assets/patches.json`, and
 only while every managed file is exactly what that release wrote. It rewrites only
@@ -297,7 +303,7 @@ Log out and back in before relying on the lock.
 - **Lock-time check.** After locking, a setup check runs once with a 15 s timeout; a
   failure shows a warning on the locked screen.
 
-The plugin `9spokes.himmelblau-lock` is a clone of Omarchy 4.6's `omarchy.lock`. It
+The plugin `9spokes.himmelblau-lock` is a clone of Omarchy 4.6.2's `omarchy.lock`. It
 doesn't install packages, ask for sudo, join a tenant or overwrite user configuration.
 `status` accepts only a link to the packaged plugin, holding exactly this release's
 files, and refuses unreviewed Omarchy source changes. Releases up to 0.7.3 installed the
