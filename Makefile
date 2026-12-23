@@ -57,4 +57,7 @@ install: build/pin-change
 	done
 	# setup's greetd drop-in goes here; omarchy-settings owns the directory too.
 	install -dm755 $(DESTDIR)/etc/systemd/system/greetd.service.d
+	# The launcher entry for onboard, and the login reminder to finish it.
+	install -Dm644 assets/onboard.desktop $(DESTDIR)$(PREFIX)/share/applications/omarchy-himmelblau.desktop
+	install -Dm644 assets/onboard-notice.desktop $(DESTDIR)/etc/xdg/autostart/omarchy-himmelblau.desktop
 	install -Dm644 assets/menu-extension.jsonc $(DESTDIR)$(PREFIX)/share/doc/omarchy-himmelblau/menu-extension.jsonc

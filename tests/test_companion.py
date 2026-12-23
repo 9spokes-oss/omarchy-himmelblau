@@ -930,6 +930,7 @@ class CompanionTest(unittest.TestCase):
         def interactive(argv, env):
             ran.append(argv); return next(results, True)
         for patcher in (patch.object(m, 'terminal', return_value=True),
+                        patch.object(m, 'GUM', self.base / 'no-gum'),
                         patch.object(m, 'interactive', interactive),
                         patch('builtins.input', side_effect=answers),
                         patch.object(m.os, 'geteuid', return_value=1000),
@@ -946,7 +947,7 @@ class CompanionTest(unittest.TestCase):
             ['/usr/bin/aad-tool', 'auth-test', '--name', 'alice@example.com'],
             ['/usr/bin/sudo', m.SELF, 'setup', '--domain', 'example.com', '--user', 'alice@example.com', '--admin'],
             ['/usr/bin/sudo', m.SELF, 'doctor']])
-        self.assertIn('Reboot, sign in as alice@example.com', self.output.getvalue())
+        self.assertIn('Reboot and sign in as alice@example.com', self.output.getvalue())
 
     def test_onboard_stops_before_anything_when_omarchys_login_screen_changed(self):
         ran = self.onboard_run(['alice@example.com', 'n', 'y', 'y'])
@@ -1034,9 +1035,14 @@ class CompanionTest(unittest.TestCase):
     def test_onboard_after_setup_links_the_packaged_plugin_as_the_work_account(self):
         ran = self.onboard_run(['n', 'n', 'n'])
         m.RECOVERY_ACCOUNT.write_bytes(b'alice@example.com\nalice\n123456\n')
+        with patch.object(m, 'interactive', side_effect=lambda argv, env: ran.append(argv)):  # doctor fails.
+            with self.assertRaisesRegex(m.Error, 'Do not reboot yet'):
+                m.onboard()
+        self.assertNotIn('Setup is done', self.output.getvalue())
         m.onboard()
-        self.assertEqual(ran, [])
+        self.assertEqual(ran, [['/usr/bin/sudo', m.SELF, 'doctor']] * 2)
         self.assertIn('Setup is done for alice@example.com', self.output.getvalue())
+        ran.clear()
         m.RECOVERY_ACCOUNT.write_bytes(b'alice@example.com\nalice\n1000\n')
         account = SimpleNamespace(pw_name='alice')  # Himmelblau's short name.
         listing = [{'id': '9spokes.himmelblau-lock', 'enabled': False}]
@@ -1054,6 +1060,11 @@ class CompanionTest(unittest.TestCase):
             self.assertEqual(os.readlink(link), str(m.PACKAGED_PLUGIN))
             self.assertEqual(ran, [['/usr/bin/omarchy', 'plugin', 'enable', '9spokes.himmelblau-lock']])
             status.assert_called_once_with()
+            # Leaving the hook question stops before the lock changes.
+            ran.clear(); m.native_plugins.side_effect = None; m.native_plugins.return_value = listing
+            with patch.object(m, 'confirm', side_effect=m.Cancelled):
+                with self.assertRaises(m.Cancelled): m.onboard()
+            self.assertEqual(ran, [])
             # Run again: the link stays, and an enabled plugin isn't enabled again.
             listing[0]['enabled'] = True; ran.clear()
             m.onboard()
@@ -1069,10 +1080,72 @@ class CompanionTest(unittest.TestCase):
             self.assertTrue(link.is_dir() and not link.is_symlink())
         self.assertIn('Log out and sign back in as alice@example.com', self.output.getvalue())
 
+    def test_onboard_asks_with_gum_and_only_yes_confirms(self):
+        ran = self.onboard_run([])  # input() would raise StopIteration.
+        m.GUM.write_text(''); asked = []
+        codes = iter([0, 0, 0, 0])
+        def answer(argv, **options):
+            asked.append((argv, options['env']))
+            return SimpleNamespace(returncode=next(codes), stdout='alice@example.com\n')
+        with patch.object(m.subprocess, 'run', answer), \
+             patch.dict(os.environ, {'GUM_CONFIRM_PROMPT_FOREGROUND': '#fff', 'LD_PRELOAD': '/evil'}):
+            m.onboard()
+            self.assertEqual(len(ran), 4)
+            self.assertEqual([argv[:2] for argv, _ in asked],
+                             [[str(m.GUM), 'input']] + [[str(m.GUM), 'confirm']] * 3)
+            self.assertTrue(all('--default=false' in argv for argv, _ in asked[1:]))
+            self.assertEqual(asked[0][1]['GUM_CONFIRM_PROMPT_FOREGROUND'], '#fff')
+            self.assertNotIn('LD_PRELOAD', asked[0][1])
+            # No at "Start?" changes nothing; leaving any prompt stops there, with 130.
+            ran.clear(); codes = iter([0, 1, 1])
+            m.onboard()
+            self.assertEqual(ran, [])
+            for sequence, steps in (([1], 0), ([130], 0), ([0, 130], 0), ([0, 0, 2], 0), ([0, 0, 0, 130], 2)):
+                with self.subTest(sequence=sequence):
+                    ran.clear(); codes = iter(sequence)
+                    with self.assertRaises(SystemExit) as stopped: m.main(['onboard'])
+                    self.assertEqual((stopped.exception.code, len(ran)), (130, steps))
+        self.assertIn('Run omarchy-himmelblau onboard again', self.output.getvalue())
+
+    def test_the_login_reminder_is_only_for_a_work_account_without_the_lock(self):
+        ours = '9spokes.himmelblau-lock'
+        off, on = ([{'id': ours, 'enabled': state}] for state in (False, True))
+        m.RECOVERY_ACCOUNT.parent.mkdir(parents=True, exist_ok=True)
+        def reminded(uid, listings):
+            m.RECOVERY_ACCOUNT.write_bytes(b'alice@example.com\nalice\n%d\n' % uid)
+            with patch.object(m, 'run') as run, patch.object(m.time, 'sleep'), \
+                 patch.object(m.os, 'getuid', return_value=1000), \
+                 patch.object(m, 'user_environment', return_value={}), \
+                 patch.object(m, 'native_plugins', side_effect=listings) as plugins:
+                m.onboard_notice()
+            return [call.args[0] for call in run.call_args_list], plugins.call_count
+        sent, _ = reminded(1000, [off] * 10)
+        self.assertEqual([argv[0] for argv in sent],
+                         ['/usr/bin/omarchy-notification-wait', '/usr/bin/omarchy-notification-send'])
+        self.assertEqual(sent[1][sent[1].index('--exec') + 1:], [m.FLOATING_TERMINAL, m.SELF, 'onboard'])
+        self.assertEqual(len(reminded(1000, [[]] * 10)[0]), 2)  # Not linked yet.
+        self.assertEqual(reminded(1000, [m.Error('starting'), off, on]), (sent[:1], 3))
+        self.assertEqual(reminded(1000, [m.Error('no shell')] * 10), (sent[:1], 10))
+        self.assertEqual(reminded(1000, [off] * 9 + [m.Error('restarting')]), (sent, 10))
+        self.assertEqual(reminded(123456, []), ([], 0))
+        m.RECOVERY_ACCOUNT.unlink()
+        with patch.object(m, 'run') as run:
+            m.onboard_notice()
+        run.assert_not_called()
+
+    def test_desktop_entries_run_the_installed_companion(self):
+        launcher, reminder = ((ROOT / 'assets' / name).read_text() for name in
+                              ('onboard.desktop', 'onboard-notice.desktop'))
+        self.assertIn(f'\nExec={m.FLOATING_TERMINAL} {m.SELF} onboard\n', launcher)
+        self.assertIn(f'\nTryExec={m.FLOATING_TERMINAL}\n', launcher)
+        self.assertIn(f'\nExec={m.SELF} onboard-notice\n', reminder)
+
     def test_onboard_and_prepare_refuse_the_wrong_privilege(self):
         with patch.object(m.os, 'geteuid', return_value=0), patch.object(m, 'onboard_system') as action:
             with self.assertRaisesRegex(m.Error, 'not root'):
                 m.main(['onboard'])
+            with self.assertRaisesRegex(m.Error, 'not root'):
+                m.main(['onboard-notice'])
             action.assert_not_called()
         with patch.object(m.os, 'geteuid', return_value=1000), patch.object(m, 'prepare') as action:
             with self.assertRaisesRegex(m.Error, 'as root'):

@@ -11,13 +11,15 @@ import os
 from pathlib import Path
 import pwd
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 
-VERSION = '0.7.5'
+VERSION = '0.8.0'
 ASSETS = Path('/usr/share/omarchy-himmelblau')
 COMMAND_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
 OMARCHY_ENV = {'OMARCHY_PATH': '/usr/share/omarchy'}
@@ -25,6 +27,8 @@ STATE = Path('/var/lib/omarchy-himmelblau/state.json')
 SCHEMA = 1  # Persistent state format.
 JOURNAL_FORMAT = 1
 STOCK_PAM = Path('/etc/pam.d/omarchy-lock-password')
+GUM = Path('/usr/bin/gum')  # Omarchy's prompts.
+FLOATING_TERMINAL = '/usr/bin/omarchy-launch-floating-terminal-with-presentation'
 PACMAN_LOCK = Path('/var/lib/pacman/db.lck')  # Exists while pacman runs a transaction.
 SYSTEM_AUTH = Path('/etc/pam.d/system-auth')  # Owned: patched from its baseline (below).
 SYSTEM_LOGIN = Path('/etc/pam.d/system-login')  # Watched: must stay pristine pambase.
@@ -1997,15 +2001,49 @@ def terminal():
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def ask(prompt):
+class Cancelled(Exception):
+    """The user left a prompt. onboard exits 130, which closes Omarchy's floating terminal."""
+
+
+def gum(*arguments):
+    """One of Omarchy's own prompts, in its theme's colours. Its answer is on stdout."""
+    style = {key: value for key, value in os.environ.items()
+             if key in ('TERM', 'COLORTERM') or key.startswith('GUM_')}
+    return subprocess.run([str(GUM), *arguments], env={**COMMAND_ENV, **style}, cwd='/',
+                          stdout=subprocess.PIPE, text=True, check=False)
+
+
+def ask(prompt, placeholder=''):
+    if GUM.exists():
+        result = gum('input', '--no-show-help', '--prompt', prompt, '--placeholder', placeholder)
+        if result.returncode != 0:
+            raise Cancelled
+        return result.stdout.strip()
     try:
         return input(prompt).strip()
     except EOFError:
-        raise Error('Stopped: no answer') from None
+        raise Cancelled from None
 
 
 def confirm(prompt):
+    if GUM.exists():
+        code = gum('confirm', '--default=false', prompt).returncode
+        if code not in (0, 1):  # 1 is No; anything else is Ctrl-C or a failure.
+            raise Cancelled
+        return code == 0
     return ask(f'{prompt} [y/N] ').lower() in ('y', 'yes')
+
+
+def heading(text):
+    print(f'\n\033[1m{text}\033[0m', flush=True)
+
+
+def guide(text):
+    """Print onboard's text between words, not wherever its terminal's edge falls."""
+    width = min(shutil.get_terminal_size().columns, 90)
+    for line in text.split('\n'):
+        print(textwrap.fill(line, width, break_long_words=False, break_on_hyphens=False,
+                            subsequent_indent='   ' if re.match(r'\d\. ', line) else ''), flush=True)
 
 
 def interactive(argv, env):
@@ -2031,10 +2069,14 @@ def onboard():
         return
     upn, _, uid = recorded.decode('ascii').splitlines()[:3]
     if int(uid) != os.getuid():
+        # setup writes this record first, so only doctor can tell that the rest is there.
+        heading(f'Check the setup for {upn}')
+        step(['/usr/bin/sudo', SELF, 'doctor'], {**COMMAND_ENV, 'TERM': os.environ.get('TERM', 'dumb')},
+             'Do not reboot yet: doctor found a problem')
         require_current_login('Setup is done, but do not reboot yet')
-        print(f'Setup is done for {upn}. Reboot if you have not since setup, sign in as {upn} '
-              'at the login screen, and run omarchy-himmelblau onboard there. To check the '
-              'setup first: sudo omarchy-himmelblau doctor')
+        guide(f'\nSetup is done for {upn}. Reboot if you have not since setup, and sign in as '
+              f'{upn}. A notification there finishes the last part, the lock; or run '
+              'omarchy-himmelblau onboard.')
         return
     onboard_plugin(upn)
 
@@ -2054,38 +2096,42 @@ def require_current_login(so_far):
 def onboard_system():
     require_current_login('Nothing changed')
     local = pwd.getpwuid(os.getuid()).pw_name
-    print('This sets up Entra ID sign-in on this computer for one work account, in three '
-          'steps. Each root step runs through sudo, which asks for your password.')
-    upn = ask('Work account, for example alice@example.com: ')
+    guide('This sets up Entra ID sign-in on this computer for one work account, in three '
+          'steps. Each root step runs through sudo, which asks for your password.\n')
+    upn = ask('Work account: ', 'alice@example.com')
     domain, upn = identity(upn.rpartition('@')[2], upn)
     admin = confirm(f'Let {upn} use sudo with its PIN or password?')
     env = {**COMMAND_ENV, 'TERM': os.environ.get('TERM', 'dumb')}
-    print(f'\n1. Set domain = {domain} in {CONFIG} and start himmelblaud.'
+    guide(f'1. Set domain = {domain} in {CONFIG} and start himmelblaud.'
           f'\n2. Sign in as {upn} once: with its Hello PIN if this computer has one, otherwise '
           'with its password and MFA, then set a PIN. A first sign-in can register this '
           'computer as a device in your tenant.'
           f'\n3. Run setup for {upn}{" as an administrator" if admin else ""}: the login '
-          'screen and lock accept the work account, and autologin ends.')
+          'screen and lock accept the work account, and autologin ends.\n')
     if not confirm('Start?'):
-        print('Nothing changed.')
+        guide('Nothing changed.')
         return
+    heading('Step 1 of 3: start Himmelblau')
     step(['/usr/bin/sudo', SELF, 'prepare', '--domain', domain, '--user', upn], env,
          'Step 1 failed')
+    heading(f'Step 2 of 3: sign in as {upn}')
     step(['/usr/bin/aad-tool', 'auth-test', '--name', upn], env,
          'The first sign-in did not succeed')
-    print(f'\nSetup writes the files the README lists and points greetd at the companion\'s '
+    heading('Step 3 of 3: set up the login screen and lock')
+    guide(f'Setup writes the files the README lists and points greetd at the companion\'s '
           f'login screen. After a reboot nobody is signed in at boot: {local} signs in with '
-          f'its name and password, {upn} with its PIN. rollback undoes it.')
+          f'its name and password, {upn} with its PIN. rollback undoes it.\n')
     if not confirm('Run setup?'):
-        print('Stopped before setup. Run omarchy-himmelblau onboard again to continue.')
+        guide('Stopped before setup. Run omarchy-himmelblau onboard again to continue.')
         return
     require_current_login('Stopped before setup')
     step(['/usr/bin/sudo', SELF, 'setup', '--domain', domain, '--user', upn,
           *(['--admin'] if admin else [])], env, 'Setup refused or failed')
-    step(['/usr/bin/sudo', SELF, 'doctor'], env, 'doctor found a problem')
+    step(['/usr/bin/sudo', SELF, 'doctor'], env,
+         'Do not reboot yet: doctor found a problem')
     require_current_login('Setup is done, but do not reboot yet')
-    print(f'\nDone. Reboot, sign in as {upn}, and run omarchy-himmelblau onboard there to add '
-          'the lock plugin.')
+    guide(f'\nDone. Reboot and sign in as {upn}. A notification there finishes the last part, '
+          'the lock; or run omarchy-himmelblau onboard.')
 
 
 def onboard_plugin(upn):
@@ -2093,13 +2139,20 @@ def onboard_plugin(upn):
     env = {**user_environment(), 'TERM': os.environ.get('TERM', 'dumb')}
     plugin = manifest('fixed-plugin')['id']
     lock_prerequisites()
+    heading('Last step: set up the lock')
     link = plugin_link(home)
     if not link.is_symlink() and not link.exists():
-        print(f'Linking the lock plugin from the package: {link} -> {PACKAGED_PLUGIN}')
+        guide(f'Linking the lock plugin from the package: {link} -> {PACKAGED_PLUGIN}')
         link.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         os.symlink(PACKAGED_PLUGIN, link)
     # Enabling turns omarchy.lock off: check the link and the packaged files first.
     fixed_plugin_files()
+    # Ask before enabling, so leaving this prompt can't hide the last instruction below.
+    hook = home / '.config/omarchy/hooks/post-update.d' / POST_UPDATE_HOOK.name
+    if not hook.exists() and confirm('Install the omarchy update hook that finishes '
+                                     'companion upgrades?'):
+        step(['/usr/bin/omarchy', 'hook', 'install', 'post-update', str(POST_UPDATE_HOOK)], env,
+             'Installing the hook failed')
     for attempt in range(10):  # The running shell finds a new plugin a moment later.
         ours = [entry for entry in native_plugins() if entry['id'] == plugin]
         if ours or attempt == 9:
@@ -2118,12 +2171,31 @@ def onboard_plugin(upn):
             if attempt == 4:
                 raise
             time.sleep(1)
-    hook = home / '.config/omarchy/hooks/post-update.d' / POST_UPDATE_HOOK.name
-    if not hook.exists() and confirm('Install the omarchy update hook that finishes '
-                                     'companion upgrades?'):
-        step(['/usr/bin/omarchy', 'hook', 'install', 'post-update', str(POST_UPDATE_HOOK)], env,
-             'Installing the hook failed')
-    print(f'\nDone. Log out and sign back in as {upn} before relying on the lock.')
+    guide(f'\nDone. Log out and sign back in as {upn} before relying on the lock.')
+
+
+def onboard_notice():
+    """Run at every desktop login (XDG autostart). While the work account's lock plugin is
+    off, a notification opens onboard to finish. Read-only, and silent for anyone else."""
+    recorded = read(RECOVERY_ACCOUNT)
+    if recorded is None or int(recorded.decode('ascii').splitlines()[2]) != os.getuid():
+        return
+    env = user_environment()
+    run(['/usr/bin/omarchy-notification-wait', '60'], env=env, timeout=90)
+    plugin = manifest('fixed-plugin')['id']
+    off = False
+    for attempt in range(10):  # A starting shell lists its plugins a moment later.
+        try:
+            if any(entry['id'] == plugin and entry['enabled'] for entry in native_plugins()):
+                return
+            off = True
+        except (Error, OSError, subprocess.SubprocessError):
+            pass  # The shell isn't answering yet.
+        time.sleep(1)
+    if off:
+        run(['/usr/bin/omarchy-notification-send', '--transient', '-u', 'critical', '-g', '\U000f033e',
+             'Finish setting up your lock', 'One step is left before you can rely on it. '
+             'Click to finish.', '--exec', FLOATING_TERMINAL, SELF, 'onboard'], env=env, timeout=10)
 
 
 def main(argv=None):
@@ -2138,6 +2210,8 @@ def main(argv=None):
     setup_parser.add_argument('--admin', action='store_true',
                               help='allow the account to use sudo with its password or PIN')
     sub.add_parser('onboard', help='walk through setup and the lock plugin (desktop user)')
+    sub.add_parser('onboard-notice', help='remind the work account to finish onboard '
+                   '(desktop user, at login)')
     prepare_parser = sub.add_parser('prepare', help='set domain and start himmelblaud before '
                                     'the first sign-in (root)')
     prepare_parser.add_argument('--domain', required=True)
@@ -2171,7 +2245,14 @@ def main(argv=None):
     elif args.command == 'locker-preflight':
         locker_preflight()
     elif args.command == 'onboard':
-        onboard()
+        try:
+            onboard()
+        except (Cancelled, KeyboardInterrupt):
+            guide('\nStopped. Run omarchy-himmelblau onboard again to continue.')
+            sys.exit(130)
+    elif args.command == 'onboard-notice':
+        user_required()
+        onboard_notice()
     else:
         root_required()
         if args.command == 'doctor':

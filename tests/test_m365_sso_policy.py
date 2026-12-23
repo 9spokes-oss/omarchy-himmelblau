@@ -182,10 +182,13 @@ class M365PolicyTest(unittest.TestCase):
         self.assertIn('"/var/lib/omarchy-himmelblau-login/last-user"', (login / 'ui/greeter.qml').read_text())
         self.assertTrue((stage / 'etc/systemd/system/greetd.service.d').is_dir())
         self.assertEqual(list((stage / 'etc/systemd/system/greetd.service.d').iterdir()), [])
-        # The pacman hooks (upgrade notice, nsswitch restore, removal check), and omarchy update's per-user hook and its logic.
+        # The pacman hooks (upgrade notice, nsswitch restore, removal check), and the
+        # launcher entry and login reminder, and omarchy update's per-user hook and its logic.
         for path, source, mode in (('usr/share/libalpm/hooks/omarchy-himmelblau.hook', 'hooks/omarchy-himmelblau.hook', 0o644),
                                    ('usr/share/libalpm/hooks/omarchy-himmelblau-nss.hook', 'hooks/omarchy-himmelblau-nss.hook', 0o644),
                                    ('usr/share/libalpm/hooks/omarchy-himmelblau-remove.hook', 'hooks/omarchy-himmelblau-remove.hook', 0o644),
+                                   ('usr/share/applications/omarchy-himmelblau.desktop', 'assets/onboard.desktop', 0o644),
+                                   ('etc/xdg/autostart/omarchy-himmelblau.desktop', 'assets/onboard-notice.desktop', 0o644),
                                    ('usr/lib/omarchy-himmelblau/post-update', 'hooks/post-update', 0o755),
                                    ('usr/share/omarchy-himmelblau/post-update/omarchy-himmelblau', 'hooks/omarchy-himmelblau', 0o755)):
             self.assertEqual((stage / path).read_bytes(), (ROOT / source).read_bytes(), path)

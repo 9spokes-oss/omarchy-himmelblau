@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Work Account Setup
+Comment=Sign in to this computer with a Microsoft Entra ID work account
+Icon=system-users
+TryExec=/usr/bin/omarchy-launch-floating-terminal-with-presentation
+Exec=/usr/bin/omarchy-launch-floating-terminal-with-presentation /usr/bin/omarchy-himmelblau onboard
+Categories=Settings;
+Keywords=entra;himmelblau;work;account;login;lock;
