@@ -175,8 +175,8 @@ copy was made: update the companion first. It never installs packages.
 
 After the reboot, sign in with the work account. A notification, **Finish setting up
 your lock**, opens the wizard again there (or run `omarchy-himmelblau onboard`): it links
-the lock plugin the package installed into the account's plugins folder, enables it, runs
-`status`, and offers the `omarchy update` hook. The notification comes back at each
+the lock plugin the package installed into the account's plugins folder, offers the
+`omarchy update` hook, enables the plugin and runs `status`. The notification comes back at each
 sign-in while that plugin is off. `/etc/xdg/autostart/omarchy-himmelblau.desktop` runs the
 check, which changes nothing and does nothing for other accounts.
 

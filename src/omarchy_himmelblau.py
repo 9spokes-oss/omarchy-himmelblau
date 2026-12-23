@@ -2069,10 +2069,14 @@ def onboard():
         return
     upn, _, uid = recorded.decode('ascii').splitlines()[:3]
     if int(uid) != os.getuid():
+        # setup writes this record first, so only doctor can tell that the rest is there.
+        heading(f'Check the setup for {upn}')
+        step(['/usr/bin/sudo', SELF, 'doctor'], {**COMMAND_ENV, 'TERM': os.environ.get('TERM', 'dumb')},
+             'Do not reboot yet: doctor found a problem')
         require_current_login('Setup is done, but do not reboot yet')
-        guide(f'Setup is done for {upn}. Reboot if you have not since setup, sign in as {upn} '
-              'at the login screen, and run omarchy-himmelblau onboard there. To check the '
-              'setup first: sudo omarchy-himmelblau doctor')
+        guide(f'\nSetup is done for {upn}. Reboot if you have not since setup, and sign in as '
+              f'{upn}. A notification there finishes the last part, the lock; or run '
+              'omarchy-himmelblau onboard.')
         return
     onboard_plugin(upn)
 
@@ -2123,7 +2127,8 @@ def onboard_system():
     require_current_login('Stopped before setup')
     step(['/usr/bin/sudo', SELF, 'setup', '--domain', domain, '--user', upn,
           *(['--admin'] if admin else [])], env, 'Setup refused or failed')
-    step(['/usr/bin/sudo', SELF, 'doctor'], env, 'doctor found a problem')
+    step(['/usr/bin/sudo', SELF, 'doctor'], env,
+         'Do not reboot yet: doctor found a problem')
     require_current_login('Setup is done, but do not reboot yet')
     guide(f'\nDone. Reboot and sign in as {upn}. A notification there finishes the last part, '
           'the lock; or run omarchy-himmelblau onboard.')
@@ -2142,6 +2147,12 @@ def onboard_plugin(upn):
         os.symlink(PACKAGED_PLUGIN, link)
     # Enabling turns omarchy.lock off: check the link and the packaged files first.
     fixed_plugin_files()
+    # Ask before enabling, so leaving this prompt can't hide the last instruction below.
+    hook = home / '.config/omarchy/hooks/post-update.d' / POST_UPDATE_HOOK.name
+    if not hook.exists() and confirm('Install the omarchy update hook that finishes '
+                                     'companion upgrades?'):
+        step(['/usr/bin/omarchy', 'hook', 'install', 'post-update', str(POST_UPDATE_HOOK)], env,
+             'Installing the hook failed')
     for attempt in range(10):  # The running shell finds a new plugin a moment later.
         ours = [entry for entry in native_plugins() if entry['id'] == plugin]
         if ours or attempt == 9:
@@ -2160,11 +2171,6 @@ def onboard_plugin(upn):
             if attempt == 4:
                 raise
             time.sleep(1)
-    hook = home / '.config/omarchy/hooks/post-update.d' / POST_UPDATE_HOOK.name
-    if not hook.exists() and confirm('Install the omarchy update hook that finishes '
-                                     'companion upgrades?'):
-        step(['/usr/bin/omarchy', 'hook', 'install', 'post-update', str(POST_UPDATE_HOOK)], env,
-             'Installing the hook failed')
     guide(f'\nDone. Log out and sign back in as {upn} before relying on the lock.')
 
 
@@ -2177,16 +2183,16 @@ def onboard_notice():
     env = user_environment()
     run(['/usr/bin/omarchy-notification-wait', '60'], env=env, timeout=90)
     plugin = manifest('fixed-plugin')['id']
-    listed = False
+    off = False
     for attempt in range(10):  # A starting shell lists its plugins a moment later.
         try:
-            listed = True
             if any(entry['id'] == plugin and entry['enabled'] for entry in native_plugins()):
                 return
+            off = True
         except (Error, OSError, subprocess.SubprocessError):
-            listed = False
+            pass  # The shell isn't answering yet.
         time.sleep(1)
-    if listed:
+    if off:
         run(['/usr/bin/omarchy-notification-send', '--transient', '-u', 'critical', '-g', '\U000f033e',
              'Finish setting up your lock', 'One step is left before you can rely on it. '
              'Click to finish.', '--exec', FLOATING_TERMINAL, SELF, 'onboard'], env=env, timeout=10)

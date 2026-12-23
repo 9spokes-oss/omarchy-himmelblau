@@ -1035,9 +1035,14 @@ class CompanionTest(unittest.TestCase):
     def test_onboard_after_setup_links_the_packaged_plugin_as_the_work_account(self):
         ran = self.onboard_run(['n', 'n', 'n'])
         m.RECOVERY_ACCOUNT.write_bytes(b'alice@example.com\nalice\n123456\n')
+        with patch.object(m, 'interactive', side_effect=lambda argv, env: ran.append(argv)):  # doctor fails.
+            with self.assertRaisesRegex(m.Error, 'Do not reboot yet'):
+                m.onboard()
+        self.assertNotIn('Setup is done', self.output.getvalue())
         m.onboard()
-        self.assertEqual(ran, [])
+        self.assertEqual(ran, [['/usr/bin/sudo', m.SELF, 'doctor']] * 2)
         self.assertIn('Setup is done for alice@example.com', self.output.getvalue())
+        ran.clear()
         m.RECOVERY_ACCOUNT.write_bytes(b'alice@example.com\nalice\n1000\n')
         account = SimpleNamespace(pw_name='alice')  # Himmelblau's short name.
         listing = [{'id': '9spokes.himmelblau-lock', 'enabled': False}]
@@ -1055,6 +1060,11 @@ class CompanionTest(unittest.TestCase):
             self.assertEqual(os.readlink(link), str(m.PACKAGED_PLUGIN))
             self.assertEqual(ran, [['/usr/bin/omarchy', 'plugin', 'enable', '9spokes.himmelblau-lock']])
             status.assert_called_once_with()
+            # Leaving the hook question stops before the lock changes.
+            ran.clear(); m.native_plugins.side_effect = None; m.native_plugins.return_value = listing
+            with patch.object(m, 'confirm', side_effect=m.Cancelled):
+                with self.assertRaises(m.Cancelled): m.onboard()
+            self.assertEqual(ran, [])
             # Run again: the link stays, and an enabled plugin isn't enabled again.
             listing[0]['enabled'] = True; ran.clear()
             m.onboard()
@@ -1116,6 +1126,7 @@ class CompanionTest(unittest.TestCase):
         self.assertEqual(len(reminded(1000, [[]] * 10)[0]), 2)  # Not linked yet.
         self.assertEqual(reminded(1000, [m.Error('starting'), off, on]), (sent[:1], 3))
         self.assertEqual(reminded(1000, [m.Error('no shell')] * 10), (sent[:1], 10))
+        self.assertEqual(reminded(1000, [off] * 9 + [m.Error('restarting')]), (sent, 10))
         self.assertEqual(reminded(123456, []), ([], 0))
         m.RECOVERY_ACCOUNT.unlink()
         with patch.object(m, 'run') as run:
