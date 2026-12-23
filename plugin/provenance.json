@@ -1,25 +1,25 @@
 {
   "upstream_repository": "https://github.com/omacom/omarchy",
-  "upstream_commit": "1b37ae97a9c2f52ed8ad156182f6b6505175d10e",
+  "upstream_commit": "ce72105dcd52e2708d291c824a55683700d11928",
   "upstream_path": "shell/plugins/lock",
   "upstream_sha256": {
-    "Service.qml": "62ee28db8469fe7e57d0b2f950077c483778416402a2ff0d2c06c3c8bf06fe3c",
+    "Service.qml": "2b17d5bd3dc248d1a52c9477a529142ac6833227b942f8d215e83e9d0d3c53ce",
     "LockView.qml": "24b0833d34db9e6b21dc83460c31ddd011f7ac7ae2ddf8257d03e641bfb929bd",
     "FingerprintModel.js": "6684762de3e3b88445a165344a9093e8faedb0647137199f16ffd1861db6f87c",
     "poster.sh": "4941c8ae143a0ed0b226a6c54e1f94cbdd5937907cc01d0d0866c0cf34d916df",
     "lock-manifest.json": "58af8610a79045dfc09b541a5c2fdfd2e8886624549a49114ba424b4833cc546"
   },
   "patches": {
-    "lock-omarchy-conversation.patch": "cf278c34ef10343cfa23c4587677a94a81b78f50d3b4465c79bfe627687ebc44",
+    "lock-omarchy-conversation.patch": "0f9d70e34a03168b3affa0eb0e9c24b40bc0682a1abd7b88f9f687375bd5461b",
     "lock-conversation.patch": "718c33eacc3f0296296e112f5c900f023366bc51a61d5cfb49ca5eb8183960fd",
     "lock-view.patch": "44941b710796c04b47731f58a9a41c60c25a85625eb40d86ad9e58e9fe0b9db1"
   },
   "omarchy_conversation_sha256": {
-    "Service.qml": "df806b161c9ad9ebef496185c7bdec1deccddaaeaff304ce92de856b63db9729",
+    "Service.qml": "ca9b40846f4ae0daf109806b17496bf09a4ed707e6d3800d362113d97b9d4e5a",
     "LockView.qml": "7f6401d1dbbe85d2d5ecdd87cf7dc9e55516d709ea43c032baeb930801271f0d"
   },
   "generated_sha256": {
-    "plugin/Service.qml": "b96d5bfb17ec32aa39b3b615d626a6d3234fb1e108ace8bffc8cae6f8bf64b0d",
+    "plugin/Service.qml": "3bace7e5c459d4f8717c4ca745d7c4cf29da49400cfdf1e844d20890a66a83be",
     "plugin/LockView.qml": "86021dde28425feb3635230dd54d9ad47d8bf69c875500056122c70fdacbab2c",
     "plugin/FingerprintModel.js": "6684762de3e3b88445a165344a9093e8faedb0647137199f16ffd1861db6f87c",
     "plugin/poster.sh": "4941c8ae143a0ed0b226a6c54e1f94cbdd5937907cc01d0d0866c0cf34d916df",

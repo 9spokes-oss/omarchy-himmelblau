@@ -13,17 +13,17 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM = '1b37ae97a9c2f52ed8ad156182f6b6505175d10e'  # v4.6.0
+UPSTREAM = 'ce72105dcd52e2708d291c824a55683700d11928'  # v4.6.2
 ORIGINAL = {
-    'Service.qml': '62ee28db8469fe7e57d0b2f950077c483778416402a2ff0d2c06c3c8bf06fe3c',
+    'Service.qml': '2b17d5bd3dc248d1a52c9477a529142ac6833227b942f8d215e83e9d0d3c53ce',
     'LockView.qml': '24b0833d34db9e6b21dc83460c31ddd011f7ac7ae2ddf8257d03e641bfb929bd',
     'FingerprintModel.js': '6684762de3e3b88445a165344a9093e8faedb0647137199f16ffd1861db6f87c',
     'poster.sh': '4941c8ae143a0ed0b226a6c54e1f94cbdd5937907cc01d0d0866c0cf34d916df',
     'lock-manifest.json': '58af8610a79045dfc09b541a5c2fdfd2e8886624549a49114ba424b4833cc546',
 }
-# After Omarchy's pam-conversation change (its commit 86340095b on v4.6.0).
+# After Omarchy's pam-conversation change (its commit 86340095b, moved to v4.6.2).
 CONVERSATION = {
-    'Service.qml': 'df806b161c9ad9ebef496185c7bdec1deccddaaeaff304ce92de856b63db9729',
+    'Service.qml': 'ca9b40846f4ae0daf109806b17496bf09a4ed707e6d3800d362113d97b9d4e5a',
     'LockView.qml': '7f6401d1dbbe85d2d5ecdd87cf7dc9e55516d709ea43c032baeb930801271f0d',
 }
 PATCH_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}

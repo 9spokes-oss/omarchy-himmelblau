@@ -952,7 +952,7 @@ class CompanionTest(unittest.TestCase):
     def test_onboard_stops_before_anything_when_omarchys_login_screen_changed(self):
         ran = self.onboard_run(['alice@example.com', 'n', 'y', 'y'])
         with patch.object(m, 'SPLASH', self.base / 'changed-splash'):
-            with self.assertRaisesRegex(m.Error, 'Nothing changed.*login screen changed.*Update omarchy-himmelblau'):
+            with self.assertRaisesRegex(m.Error, 'Nothing changed.*login screen changed.*Update Omarchy and omarchy-himmelblau'):
                 m.onboard()
         self.assertEqual(ran, [])
 
@@ -969,7 +969,7 @@ class CompanionTest(unittest.TestCase):
                     return True
                 try:
                     with patch.object(m, 'interactive', interactive):
-                        with self.assertRaisesRegex(m.Error, f'{message}.*login screen changed.*Update omarchy-himmelblau'):
+                        with self.assertRaisesRegex(m.Error, f'{message}.*login screen changed.*Update Omarchy and omarchy-himmelblau'):
                             m.onboard()
                 finally:
                     m.SPLASH = splash

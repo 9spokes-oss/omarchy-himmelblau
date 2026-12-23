@@ -6,8 +6,8 @@
   },
   "lock-conversation": {
     "filename": "Service.qml",
-    "before": "62ee28db8469fe7e57d0b2f950077c483778416402a2ff0d2c06c3c8bf06fe3c",
-    "after": "b96d5bfb17ec32aa39b3b615d626a6d3234fb1e108ace8bffc8cae6f8bf64b0d"
+    "before": "2b17d5bd3dc248d1a52c9477a529142ac6833227b942f8d215e83e9d0d3c53ce",
+    "after": "3bace7e5c459d4f8717c4ca745d7c4cf29da49400cfdf1e844d20890a66a83be"
   },
   "lock-view": {
     "filename": "LockView.qml",
@@ -66,7 +66,7 @@
     "id": "9spokes.himmelblau-lock",
     "version": "0.8.0",
     "upstream": {
-      "Service.qml": "62ee28db8469fe7e57d0b2f950077c483778416402a2ff0d2c06c3c8bf06fe3c",
+      "Service.qml": "2b17d5bd3dc248d1a52c9477a529142ac6833227b942f8d215e83e9d0d3c53ce",
       "LockView.qml": "24b0833d34db9e6b21dc83460c31ddd011f7ac7ae2ddf8257d03e641bfb929bd",
       "FingerprintModel.js": "6684762de3e3b88445a165344a9093e8faedb0647137199f16ffd1861db6f87c",
       "poster.sh": "4941c8ae143a0ed0b226a6c54e1f94cbdd5937907cc01d0d0866c0cf34d916df",
@@ -75,13 +75,13 @@
     "files": {
       "manifest.json": "9251698c3df8d7e3d4fc45c406e5aa62c16f70dd2d7e16a30e6a8c062174d1cf",
       "plugin/UPSTREAM-LICENSE": "717ba1949502290f8e47688ae2e323acd06c8ca47aec9f7596b15f678c1af4a2",
-      "plugin/generate.py": "ecdb4e78bff76963ad8011855a4f6eb80029ea1058f02b066c9f45523b3fdc68",
-      "plugin/Service.qml": "b96d5bfb17ec32aa39b3b615d626a6d3234fb1e108ace8bffc8cae6f8bf64b0d",
+      "plugin/generate.py": "80724eebcc124f006da7d2f64688ded29ce4739b9c437a126582c186469bc4d9",
+      "plugin/Service.qml": "3bace7e5c459d4f8717c4ca745d7c4cf29da49400cfdf1e844d20890a66a83be",
       "plugin/LockView.qml": "86021dde28425feb3635230dd54d9ad47d8bf69c875500056122c70fdacbab2c",
       "plugin/FingerprintModel.js": "6684762de3e3b88445a165344a9093e8faedb0647137199f16ffd1861db6f87c",
       "plugin/poster.sh": "4941c8ae143a0ed0b226a6c54e1f94cbdd5937907cc01d0d0866c0cf34d916df",
       "plugin/LICENSE": "c9d4e8860cd7799a02e3dd574556afd4a3740aa340eb645134dc4c78a59b441c",
-      "plugin/provenance.json": "e889f7ade1291d878c57314c894fbc7fdd5fdb874bf419c3bd571fd8451f45fb"
+      "plugin/provenance.json": "3977453ad2166bd5466c4f809ead4663eaa10bb286fabf7750d78c4029bf1caf"
     }
   }
 }

@@ -152,7 +152,7 @@ index 397d620ea..36ce3f4b3 100644
    }
  }
 diff --git a/Service.qml b/Service.qml
-index cd349712e..5dd9cccb2 100644
+index 0c08dfcef..0b2bef8f5 100644
 --- a/Service.qml
 +++ b/Service.qml
 @@ -49,6 +49,14 @@ Item {
@@ -338,10 +338,10 @@ index cd349712e..5dd9cccb2 100644
          root.finishUnlock()
        } else {
          root.handlePasswordFailure()
-@@ -869,10 +969,11 @@ Item {
-         root.armBlankTimer(resumeMs)
-         return
-       }
+@@ -874,10 +974,11 @@ Item {
+       // transition that wakes the reader. lockIdleMonitor blanks when the
+       // quiet window ends.
+       if (!lockIdleMonitor.isIdle) return
 -      // Only a password check in flight should hold the display up. The
 +      // Only a password check waiting on PAM should hold the display up; a
 +      // prompt waiting for the user blanks like the idle lock. The
@@ -352,3 +352,12 @@ index cd349712e..5dd9cccb2 100644
      }
    }
  
+@@ -894,7 +995,7 @@ Item {
+     onIsIdleChanged: {
+       if (!root.lockRequested) return
+       if (isIdle) {
+-        if (!root.authenticatingPassword && !idleBlankTimer.running) root.runBlank()
++        if ((!root.authenticatingPassword || root.awaitingResponse) && !idleBlankTimer.running) root.runBlank()
+       } else if (root.fingerprintPaused) {
+         root.runWake()
+       }
