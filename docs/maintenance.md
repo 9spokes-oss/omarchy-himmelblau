@@ -1,5 +1,26 @@
 # Maintenance and validation
 
+## 0.8.0 on Omarchy 4.6.2
+
+Checked on 2026-12-23 in a lab VM updated from Omarchy 4.6.0 with `omarchy update`, with
+Himmelblau 4.0.11-3. Of the files the companion pins, 4.6.1 changed none and 4.6.2 two:
+
+- **The lock's `Service.qml`**, in how it blanks and wakes a fingerprint reader. Its blank
+  timer now leaves blanking to the idle monitor while input isn't idle, so the clone's
+  idle monitor, like its timer, also blanks a prompt that waits for the user.
+- **The login screen's `greeter.lua`**, which sets `QT_QPA_PLATFORM=wayland`.
+
+Omarchy's PAM and `nsswitch.conf` files, pambase and greetd are the same as on 4.6.0.
+
+- With the copies still from 4.6.0, `doctor` and `upgrade` refused, and after a reboot the
+  login screen was Omarchy's own, for the work account.
+- With this release, `doctor`, `status` and an `upgrade` from a state edited to say 0.7.5
+  passed. The companion's login screen came back, and the Hello PIN signed in.
+- The lock went dark after 14 s without input, both at rest and with a PIN reset prompt
+  waiting, and a key lit it again. Escape cancelled the reset; the PIN unlocked.
+- Not covered: a fingerprint reader, suspend and resume, and a first sign-in with password
+  and MFA.
+
 ## 0.7.0 on Omarchy 4.6
 
 Checked on 2026-12-06 in a lab VM installed unattended from the Omarchy 4.6.0 ISO
