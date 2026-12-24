@@ -1,5 +1,25 @@
 # Maintenance and validation
 
+## 0.8.1: upgrades that finish themselves
+
+Checked on 2026-12-24 in the lab VM, with Himmelblau 4.0.11-3. Only the upgrade path
+changed: the lock, the login screen and every PAM file are 0.8.0's.
+
+- One `omarchy update` moved Omarchy 4.6.0 to 4.6.2 and the companion 0.8.0 to 0.8.1 in the
+  same transaction. The `nsswitch.conf` hook ran first, then the upgrade hook recorded the
+  new version. The PAM files kept their hashes and `doctor` passed.
+- The same from a state edited to say 0.7.5, after upgrading the companion alone and after
+  reinstalling only `omarchy-settings`.
+- With an edited managed file, a lock service that would change, a leftover journal, an
+  unlisted release, or `himmelblaud` stopped, the transaction succeeded, the state stayed as
+  it was, and the output named the reason.
+- With 4.6.0's `omarchy-settings` put back, the hook warned against a reboot and changed
+  nothing; upgrading `omarchy-settings` again finished the pending upgrade.
+- With `himmelblaud` paused and its connection queue full, the hook gave up after 30 seconds
+  and changed nothing. After a restart, the next transaction finished the upgrade.
+- Not covered: a companion from the AUR in the same `omarchy update`, and a sign-in or
+  unlock on this release.
+
 ## 0.8.0 on Omarchy 4.6.2
 
 Checked on 2026-12-23 in a lab VM updated from Omarchy 4.6.0 with `omarchy update`, with
@@ -150,7 +170,7 @@ Validate the layers independently:
 
 `apply_policy = false` disables Himmelblau 4.0.8's own Intune enrollment path; it does not establish the absence of all tenant-side effects. A software HSM or emulated TPM is not evidence of physical hardware-backed protection. Offline authentication and conditional-access behavior require separate tests.
 
-Omarchy supports user hooks, including `post-update`, and menu entries in a user-owned JSONC file. A hook runs as the user and should report drift rather than silently changing privileged PAM configuration. The menu file may contain existing customizations and comments; add any optional entry deliberately rather than replacing it. See the [Omarchy dotfiles manual](https://omarchy.org/manual/dotfiles/).
+Omarchy supports menu entries in a user-owned JSONC file. The menu file may contain existing customizations and comments; add any optional entry deliberately rather than replacing it. See the [Omarchy dotfiles manual](https://omarchy.org/manual/dotfiles/).
 
 Before privileged rollback, disable the user clone and log out of **all sessions loading it**. Disabling alone does not stop `keepLoaded` code. Keep an independent local recovery console or SSH session open, and run root rollback there before any new clone session: removing the dedicated PAM service while its locker remains loaded can strand the next lock.
 
@@ -161,18 +181,38 @@ Before privileged rollback, disable the user clone and log out of **all sessions
 in `assets/patches.json` to the installed companion's version. Apart from `rollback`, it
 is the only command that accepts state written by another release.
 
-### With omarchy update
+### The pacman hook
 
-The per-user hook (`omarchy hook install post-update
-/usr/share/omarchy-himmelblau/post-update/omarchy-himmelblau`) is a two-line wrapper
-around `/usr/lib/omarchy-himmelblau/post-update`, so the logic updates with the package.
-Nothing root-owned writes into `$HOME`. `omarchy update` runs it as the user after its
-package upgrade and shell restart, before its reboot prompt, while it keeps sudo
-authorized (Omarchy 4.6.0 does this). It:
+`/usr/share/libalpm/hooks/omarchy-himmelblau-upgrade.hook` runs `omarchy-himmelblau
+finish-upgrade` after a transaction that installs or upgrades the companion, `omarchy` (which
+has Omarchy's lock) or `omarchy-settings` (its login screen), whoever started it: `omarchy
+update`, `pacman` or an AUR helper. That command:
 
-1. Runs `sudo -n omarchy-himmelblau upgrade`. It never prompts: without the update's
-   authorization, or for a user who can't use sudo, it only says to run it.
-2. Runs `status` and reports a failure.
+1. Does nothing on a machine that isn't set up.
+2. Warns against a logout or reboot while Omarchy's login screen isn't the one this release
+   was made for, whatever else is wrong, and then changes nothing. Omarchy's packages are
+   targets so that the warning also comes when only Omarchy moves, and so that a companion
+   which got ahead of Omarchy is finished when Omarchy catches up.
+3. Runs `upgrade` with all its checks, except that it refuses to rewrite a sign-in file. So
+   it only ever writes the state file, to record the new version, and only while every
+   managed file is what the older release wrote. A release that changes the lock PAM
+   service needs `upgrade` by hand, from a text console with every graphical session
+   ended.
+4. Where the setup is already this release's, makes `doctor`'s checks.
+5. Prints what is wrong or left: `upgrade`, `rollback` then `setup`, or `recover`.
+
+An upgrade that only records the version is one atomic write after every check, with no
+journal, so an interruption leaves nothing to recover. An account lookup can wait without
+limit on a `himmelblaud` that listens but is stuck; after 30 seconds the command gives up,
+never in the middle of the write.
+
+It never fails the transaction. Its name puts it after `omarchy-himmelblau-nss.hook`:
+pacman orders hooks by name, without the suffix, and the checks need the work account to
+resolve, which an `omarchy-settings` upgrade breaks until that hook has run.
+
+Up to 0.8.0 a per-user `omarchy update` hook did this, for users who had installed it, and
+sent a desktop notification when it couldn't. The pacman hook only prints. A copy left in
+`~/.config/omarchy/hooks/post-update.d/omarchy-himmelblau` does nothing and can be deleted.
 
 The lock plugin needs no step of its own. The package installs it, root-owned, in
 `/usr/share/omarchy-himmelblau/lock-plugin`, and each work account's
@@ -181,12 +221,9 @@ its files with the rest of the package (a signed package from a signed repositor
 your own AUR build); `status` checks the link, that only root can change the tree, and
 every file against this release's hashes. The
 running shell doesn't watch through the link, so it keeps the plugin it loaded until
-it restarts, as it does for Omarchy's own lock: `omarchy update` restarts it before the
-hook runs. A plugin reload doesn't drop a held lock either: Omarchy keeps a
+it restarts, as it does for Omarchy's own lock. `omarchy update` restarts it only when it
+has migrations to run; logging out and in always loads the new one. A plugin reload doesn't drop a held lock either: Omarchy keeps a
 `keepLoaded` service, like this one, running through it.
-
-The hook doesn't install itself: nothing a package does as root should write into a
-user's configuration.
 
 ### Moving to the packaged plugin
 
@@ -210,28 +247,22 @@ the same ID. Delete `~/himmelblau-lock-checkout` once
 
 ### Notices
 
-- A pacman PostTransaction hook (`/usr/share/libalpm/hooks/omarchy-himmelblau.hook`)
-  runs `omarchy-himmelblau upgrade-notice` after the companion is installed or
-  upgraded. It is read-only, takes no lock and never fails the transaction. It prints
-  the step left, if any: `upgrade`, `rollback` then `setup`, or `recover`, and, on a
-  machine that is set up, to restart the shell to load the new lock plugin.
 - A PreTransaction hook (`omarchy-himmelblau-remove.hook`, `AbortOnFail`) runs
   `omarchy-himmelblau removal-check` before the companion is removed. It refuses while a
   setup state or a transaction journal exists, while another companion root command
   runs, or when it can't read the state directory, and names `rollback` or `recover`:
   the login screen and the work account's lock run from the package. `setup` in turn
   refuses while pacman runs. Upgrades don't trigger it.
-- A second PostTransaction hook (`omarchy-himmelblau-nss.hook`) runs
+- A PostTransaction hook (`omarchy-himmelblau-nss.hook`) runs
   `omarchy-himmelblau restore-nss` after `omarchy-settings` or the companion is
   installed or upgraded. While `/usr/lib/libnss_himmelblau.so.2` exists, it appends
   `himmelblau` to any `passwd`, `group` or `shadow` line without it, as the himmelblau
   package's install script does, and says so. It never fails the transaction.
-- The post-update hook sends a desktop notification for anything it couldn't do.
 - `status` says "Root upgrade pending" when the lock PAM service is an older listed
   release's. The lock screen's existing setup warning then points to `status`. This
   covers only releases that change the lock service. The state is root-only, so an
-  upgrade that changes nothing the user can read shows up only in the pacman and hook
-  notices.
+  upgrade that changes nothing the user can read shows up only in the pacman hook's
+  output and in `doctor`.
 
 ### What upgrade checks
 
@@ -249,9 +280,10 @@ Before writing anything, `upgrade` checks that:
   sources and pambase pass the same checks as `doctor`. A pambase upgrade in the same update
   is refused, because `repair` cannot run on another release's state.
 
-It then writes only the outputs that changed, sets the state's version, and checks the
-result with `doctor`'s checks in one journalled transaction: a failure undoes it, and
-an interrupted one needs `recover`. Each file's rollback target is unchanged, so a
+With no output to change, it then only sets the state's version, in one atomic write.
+Otherwise it writes the outputs that changed, sets the version, and checks the result with
+`doctor`'s checks in one journalled transaction: a failure undoes it, and an interrupted
+one needs `recover`. Each file's rollback target is unchanged, so a
 later `rollback` still restores what `setup` found.
 
 ### What still needs a logout
@@ -369,7 +401,8 @@ Only the configured principal is eligible. An account denial, `PAM_IGNORE`, expi
 account requiring an automatic token change, or changed PAM user does not authorize
 recovery.
 
-Every root change (`setup`, `policy`, `repair`, `upgrade`, `rollback`) first writes one journal,
+Every root change (`setup`, `policy`, `repair`, `rollback`, and an `upgrade` that rewrites a
+managed file) first writes one journal,
 `/var/lib/omarchy-himmelblau/transaction.json` (root, `0600`), with each target's
 exact before bytes, owner and mode (or absence) and its expected after hash, owner and
 mode, plus the state file's before bytes and after hash. Replacements fsync file contents

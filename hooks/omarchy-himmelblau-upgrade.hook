@@ -1,0 +1,18 @@
+# Finishes a companion upgrade that changes no sign-in file; otherwise says what is left.
+# omarchy (its lock) and omarchy-settings (its login screen) are targets too: a companion
+# that got ahead of Omarchy is finished once Omarchy catches up, and an Omarchy this
+# companion doesn't support is reported before the next reboot.
+# The name matters: pacman runs hooks in name order, and this one needs the himmelblau
+# sources that omarchy-himmelblau-nss.hook puts back in nsswitch.conf.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = omarchy-himmelblau
+Target = omarchy
+Target = omarchy-settings
+
+[Action]
+Description = Checking the Entra sign-in setup against the installed companion...
+When = PostTransaction
+Exec = /usr/bin/omarchy-himmelblau finish-upgrade
