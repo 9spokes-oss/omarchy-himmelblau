@@ -176,9 +176,9 @@ copy was made: update Omarchy and the companion first. It never installs package
 
 After the reboot, sign in with the work account. A notification, **Finish setting up
 your lock**, opens the wizard again there (or run `omarchy-himmelblau onboard`): it links
-the lock plugin the package installed into the account's plugins folder, offers the
-`omarchy update` hook, enables the plugin and runs `status`. The notification comes back at each
-sign-in while that plugin is off. `/etc/xdg/autostart/omarchy-himmelblau.desktop` runs the
+the lock plugin the package installed into the account's plugins folder, enables the
+plugin and runs `status`. The notification comes back at each sign-in while that plugin
+is off. `/etc/xdg/autostart/omarchy-himmelblau.desktop` runs the
 check, which changes nothing and does nothing for other accounts.
 
 The steps by hand: before setup, the account must have signed in once through Himmelblau: until then
@@ -236,42 +236,36 @@ change homes; the fix belongs in Himmelblau
 
 ### Upgrading
 
-Install the `omarchy update` hook once, as the desktop user:
+Run `omarchy update`. **Before you log out or reboot, read any `omarchy-himmelblau:` lines
+in its output**: while Omarchy and the companion don't match, the login screen would sign
+in only the work account, with its PIN.
 
-```sh
-omarchy hook install post-update /usr/share/omarchy-himmelblau/post-update/omarchy-himmelblau
-```
+A `pacman` hook in the package finishes the companion's own upgrade, so there is normally
+nothing to run by hand, whether `omarchy update`, a plain `pacman -Syu` or an AUR helper
+installed it. It does so when the release changes none of the sign-in files `setup` wrote
+(none from `0.7.0` to `0.8.1` does), and only while those files are as `setup` wrote them
+and the checks `doctor` makes pass. It then only records the new version. Otherwise it
+changes nothing and says what is wrong; `sudo omarchy-himmelblau upgrade` tries again once
+that is sorted out. The hook makes the same checks when only Omarchy is upgraded.
 
-Then `omarchy update` finishes a companion upgrade from the running desktop. After its
-packages and shell restart, the hook:
+With the companion from the AUR, `omarchy update` upgrades Omarchy first and the AUR
+packages last, then offers a reboot even if those failed or you skipped them. Releases up to
+`0.8.0` don't warn you then. So after such an update, run `sudo omarchy-himmelblau doctor`
+and don't log out or reboot until it passes without a login screen warning.
 
-1. runs `sudo omarchy-himmelblau upgrade` (using the update's sudo authorization);
-2. runs `omarchy-himmelblau status`. The lock plugin comes with the package, and the
-   update's shell restart has already loaded the new release, so there is nothing to
-   update by hand.
-
-Anything it can't do appears in the update output and as a desktop notification. A
-`pacman` hook also prints the step left after any companion upgrade, including a plain
-`pacman -Syu`.
-
-`omarchy update` upgrades AUR packages after it runs the hook. So with the companion from
-the AUR, or without the hook, after upgrading the package run `sudo omarchy-himmelblau upgrade`,
-then, from an unlocked desktop, `omarchy-restart-shell` (or log out and back in) and
-`omarchy-himmelblau status`. Until the shell restarts, it keeps running the lock plugin
-it loaded, as it does for Omarchy's own lock after an Omarchy update. In that AUR order the
-hook still sees the old companion and may say that Omarchy's files changed.
-
-Don't log out or reboot while Omarchy and the companion don't match (`doctor` says so):
-the login screen would sign in only the work account, with its PIN.
+The lock plugin comes with the package. A running shell keeps the one it loaded until you
+log out or, from an unlocked desktop, run `omarchy-restart-shell`. As the work account,
+`omarchy-himmelblau status` checks the installed one.
 
 `upgrade` accepts state from an earlier release listed in `assets/patches.json`, and
 only while every managed file is exactly what that release wrote. It rewrites only
-what changed between the two releases and records the new version, in one journalled
-transaction. It runs from a live desktop unless it replaces the lock PAM service; then
+what changed between the two releases and records the new version: in one journalled
+transaction, or in a single write if nothing else changed. It runs from a live desktop unless it replaces the lock PAM service; then
 log out of every graphical session and run it from a text console (the login screen
-may stay up). `0.8.0` accepts `0.7.0` to `0.7.5`.
+may stay up). `0.8.1` accepts `0.7.0` to `0.8.0`.
 
-It refuses anything else. For an unlisted release, or an upgrade in the same update to a
+It refuses anything else. Roll back only once Omarchy is the version this release needs, or
+you will be left without work sign-in. For an unlisted release, or an upgrade in the same update to a
 pambase this companion supports, sign out of every desktop and, from a text console, run
 `sudo omarchy-himmelblau rollback` with the new companion, then `setup`. If a managed file
 was edited, `rollback` refuses too: note your edit, put the file back as setup wrote it,
@@ -375,8 +369,8 @@ may stay up. From independent recovery access, `recover` undoes an interrupted r
 change, restoring each file's exact bytes, owner and mode only if every target is still
 at its journalled before or after value. Root rollback restores only the files `setup`
 changed. It leaves the `domain` that `prepare` set, the daemons it enabled and the
-`himmelblau` entries in `/etc/nsswitch.conf`, and does not remove user clones or
-hooks, and disabling a plugin leaves loaded code alive until the shell exits. Package
+`himmelblau` entries in `/etc/nsswitch.conf`, and does not remove user clones,
+and disabling a plugin leaves loaded code alive until the shell exits. Package
 removal alone does not reverse setup, PIN changes, tenant objects or Himmelblau's
 package hooks.
 

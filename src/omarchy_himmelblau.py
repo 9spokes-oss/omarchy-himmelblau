@@ -17,9 +17,10 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 
-VERSION = '0.8.0'
+VERSION = '0.8.1'
 ASSETS = Path('/usr/share/omarchy-himmelblau')
 COMMAND_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
 OMARCHY_ENV = {'OMARCHY_PATH': '/usr/share/omarchy'}
@@ -30,6 +31,7 @@ STOCK_PAM = Path('/etc/pam.d/omarchy-lock-password')
 GUM = Path('/usr/bin/gum')  # Omarchy's prompts.
 FLOATING_TERMINAL = '/usr/bin/omarchy-launch-floating-terminal-with-presentation'
 PACMAN_LOCK = Path('/var/lib/pacman/db.lck')  # Exists while pacman runs a transaction.
+HOOK_TIMEOUT = 30  # Seconds finish-upgrade's checks may hold up a pacman transaction.
 SYSTEM_AUTH = Path('/etc/pam.d/system-auth')  # Owned: patched from its baseline (below).
 SYSTEM_LOGIN = Path('/etc/pam.d/system-login')  # Watched: must stay pristine pambase.
 # system-auth baselines: pristine pambase, or Omarchy's install-time lockout tuning of it
@@ -110,7 +112,6 @@ SOCKET = Path('/run/himmelblaud/socket')
 SELF = '/usr/bin/omarchy-himmelblau'
 PACKAGED_PLUGIN = Path('/usr/share/omarchy-himmelblau/lock-plugin')
 ROOT_UID = 0
-POST_UPDATE_HOOK = Path('/usr/share/omarchy-himmelblau/post-update/omarchy-himmelblau')
 
 
 class Error(RuntimeError):
@@ -247,13 +248,6 @@ def older_release(version):
     if not isinstance(entry, dict) or not isinstance(entry.get('lock-pam'), str):
         raise Error(f'Invalid {ASSETS / "patches.json"} release entry: {version}')
     return entry
-
-
-def supported_source_hash(name, data):
-    info = manifest(name)
-    if digest(data) not in (info['before'], info['after']):
-        raise Error(f'Unsupported upstream source for {name}; refusing drift. {UPDATE_BOTH}')
-    return info['after']
 
 
 def patch_source(name, data):
@@ -592,7 +586,7 @@ def load_state(any_version=False):
             raise Error(f'State was written by companion {state["version"]}, not {VERSION}; '
                         'run upgrade')
         raise Error(f'State was written by companion {state["version"]}, not {VERSION}; '
-                    'run rollback, then setup')
+                    'sudo omarchy-himmelblau upgrade says how to move it')
     return state
 
 
@@ -688,6 +682,14 @@ def snapshot(paths):
     return {Path(path): file_record(Path(path)) for path in paths}
 
 
+def refuse_changed(expected, operation):
+    """Everything a change was checked against must still be as snapshot() found it."""
+    for path, record in expected.items():
+        if file_record(path) != record:
+            raise Error(f'{path} changed while {operation} was checking it; nothing was '
+                        f'written: review it, then run {operation} again')
+
+
 def root_targets(state):
     """Every file repair or rollback may write or delete."""
     return [*(Path(entry['path']) for entry in state['files']), SYSTEM_LOGIN,
@@ -767,11 +769,7 @@ def setup(domain, user, admin=False):
     auth.update(restore=base64.b64encode(baseline_auth).decode(), restore_kind=kind)
     changes.append(auth)
     # Validate source, but never write Omarchy's packaged lock QML.
-    lock = read(LOCK)
-    if lock is None:
-        raise Error('Missing Omarchy lock source')
-    supported_source_hash('lock-conversation', lock)
-    supported_source_hash('lock-view', read(LOCK.parent / 'LockView.qml') or b'')
+    require_lock_sources()
     add(CONFIG, managed_config(read(CONFIG), domain, user), 0o644)
     if admin:
         if read(SUDOERS) is not None:
@@ -1252,7 +1250,7 @@ def restore_nss():
         say(f'put himmelblau back on the passwd, group and shadow lines of {NSSWITCH}')
         for issue in nss_issues():
             say(issue)
-    except Exception as error:  # Like the upgrade notice, never fail the package transaction.
+    except Exception as error:  # Never fail the package transaction.
         say(f'could not restore {NSSWITCH} ({error}); add himmelblau to its passwd, group '
             'and shadow lines by hand, then run sudo omarchy-himmelblau doctor')
 
@@ -1315,15 +1313,19 @@ def root_issues(state, *, in_transaction=False):
     pam = read(PAM)
     if pam is None or digest(pam) != manifest('lock-pam')['after']:
         issues.append(f'Lock PAM drift: {PAM}')
-    for name, path in [('lock-conversation', LOCK), ('lock-view', LOCK.parent / 'LockView.qml')]:
-        try:
-            data = read(path)
-            if data is None:
-                raise Error('Missing source')
-            supported_source_hash(name, data)
-        except Error:
-            issues.append(f'Unsupported current source: {path}. {UPDATE_BOTH}')
+    issues.extend(lock_source_issues())
     return issues
+
+
+def lock_source_issues():
+    return [f'Unsupported current source: {LOCK.parent / name}. {UPDATE_BOTH}'
+            for name in changed_lock_files()]
+
+
+def require_lock_sources():
+    issues = lock_source_issues()
+    if issues:
+        raise Error('\n'.join(issues))
 
 
 def doctor():
@@ -1361,7 +1363,7 @@ def repair():
             raise Error(f'{pacnew(SYSTEM_AUTH)} exists but pambase is unchanged; review it by hand')
     if digest(read(SYSTEM_LOGIN) or b'') != release['system-login']:
         raise Error(f'{SYSTEM_LOGIN} is not pristine pambase {installed}; '
-                    'repair never rewrites it (run rollback, then setup)')
+                    'repair never rewrites it: put the package\'s own file back')
     require_safe_pam_file(SYSTEM_LOGIN)
     if read(SYSTEM_AUTH) is not None:
         require_safe_pam_file(SYSTEM_AUTH)
@@ -1405,8 +1407,7 @@ def repair():
                 repairs.append((path, desired_pam, entry['mode'], *owner()))
                 continue
         raise Error(f'Repair refuses unsupported managed drift: {path}')
-    supported_source_hash('lock-conversation', read(LOCK) or b'')
-    supported_source_hash('lock-view', read(LOCK.parent / 'LockView.qml') or b'')
+    require_lock_sources()
     if upgrade:
         system_auth_entry(state).update(restore=record['data'], restore_mode=record['mode'],
                                         restore_uid=record['uid'], restore_gid=record['gid'])
@@ -1421,7 +1422,7 @@ def repair():
 
 
 @exclusive
-def upgrade():
+def upgrade(*, sign_in_files=True, before_commit=lambda: None):
     """Move a setup written by an older companion release to this one, in place.
 
     Accepts state from any release listed in patches.json (each uses the current state
@@ -1434,7 +1435,10 @@ def upgrade():
     It runs from a live desktop unless it would replace the lock PAM service: a running
     locker uses the lock service on its next authentication, and root cannot tell which
     plugin code a running shell has loaded. Then, like rollback, it needs every graphical
-    session ended."""
+    session ended. sign_in_files=False refuses instead of rewriting any managed file.
+
+    With nothing to rewrite, it is one atomic write after every check: an interruption
+    leaves the old state or the new one, and no journal. before_commit runs just before."""
     state = load_state(any_version=True)
     if state['version'] == VERSION:
         doctor()
@@ -1444,8 +1448,11 @@ def upgrade():
     if previous is None:
         accepted = ', '.join(sorted(manifest('releases'))) or 'none'
         raise Error(f'State was written by companion {state["version"]}; upgrade accepts '
-                    f'{accepted}. Run rollback, then setup')
+                    f'{accepted}. {start_again()}')
     seen = snapshot(root_targets(state))
+    issues = nss_issues()  # Without these sources the identity check below fails too.
+    if issues:
+        raise Error('\n'.join(issues))
     principal = check_identity(state)
     check_admin_identity(state)
     configuration_scope(state['domain'], state['user'], state['apply_policy'])
@@ -1453,10 +1460,10 @@ def upgrade():
     issues = pambase_issues(state)
     if issues:
         # repair cannot run on another version's state: nothing here may be fixed in place.
-        raise Error('\n'.join([*issues, f'Upgrade needs the {state["version"]} setup '
-                                          'unchanged; run rollback, then setup']))
-    supported_source_hash('lock-conversation', read(LOCK) or b'')
-    supported_source_hash('lock-view', read(LOCK.parent / 'LockView.qml') or b'')
+        issues = [issue.removesuffix('; run repair') for issue in issues]
+        raise Error('\n'.join([*issues, f'Upgrade needs the {state["version"]} setup unchanged. '
+                                          + start_again('run upgrade again')]))
+    require_lock_sources()
     auth = system_auth_entry(state)
     # Outputs that may change between releases, and what this release writes for each.
     pinned = {PAM: ('lock-pam', patch_source('lock-pam', stock_pam()))}
@@ -1468,27 +1475,31 @@ def upgrade():
         fixed[SUDOERS] = admin_rule(principal)
     recorded = [Path(entry['path']) for entry in state['files']]
     if (set(pinned) | set(fixed)) - set(recorded) or (not state['admin'] and SUDOERS in recorded):
-        raise Error('Unsupported managed file set; run rollback, then setup')
+        raise Error(f'Unsupported managed file set. {start_again()}')
     writes = []
     for entry in state['files']:
         path = Path(entry['path'])
         current = file_record(path)
         if (current is None or digest(base64.b64decode(current['data'])) != entry['after']
                 or (current['mode'], current['uid'], current['gid']) != (entry['mode'], *owner())):
-            raise Error(f'Upgrade refuses managed drift: {path}; run rollback, then setup')
+            raise Error(f'Upgrade refuses managed drift: {path}. Note any edit, put the file back '
+                        'as setup wrote it, then run upgrade again')
         if path in pinned:
             name, data = pinned[path]
             if entry['after'] != previous[name]:
                 raise Error(f'Upgrade refuses: {path} is not what companion '
-                            f'{state["version"]} wrote; run rollback, then setup')
+                            f'{state["version"]} wrote. {start_again()}')
             if digest(data) != entry['after']:
                 writes.append((path, data, entry['mode'], *owner()))
                 entry['after'] = digest(data)  # Keep the restore target: absence, for both.
         elif path in fixed:
             if digest(fixed[path]) != entry['after']:
-                raise Error(f'Upgrade cannot change {path}; run rollback, then setup')
+                raise Error(f'Upgrade cannot change {path}. {start_again()}')
         elif path != CONFIG:
             raise Error(f'Upgrade refuses unknown managed file: {path}')
+    if writes and not sign_in_files:
+        raise Error('this release changes the lock\'s sign-in service, so log out of every '
+                    'graphical session and upgrade from a text console')
     if any(path == PAM for path, *_ in writes):
         try:
             require_no_live_locker()
@@ -1496,7 +1507,17 @@ def upgrade():
             raise Error(f'{error}. This upgrade replaces the lock PAM service: log out of every '
                         'graphical session and run it from a text console') from None
     old_version, state['version'] = state['version'], VERSION
-    transact('upgrade', state, writes, verify=verify_root, expected=seen)
+    if writes:
+        transact('upgrade', state, writes, verify=verify_root, expected=seen)
+    else:
+        issues = root_issues(state)
+        if issues:
+            raise Error('\n'.join(issues))
+        refuse_changed(seen, 'upgrade')
+        refuse_acl_loss([STATE])
+        refuse_inherited_acl([STATE])
+        before_commit()
+        save_state(state)
     print(f'Root setup upgraded from companion {old_version} to {VERSION}.')
 
 
@@ -1522,38 +1543,84 @@ def removal_check():
                     'package. See the README\'s removal steps')
 
 
-def upgrade_notice():
-    """Run by pacman after the companion package changes: say what step, if any, is left.
-    Read-only, takes no lock, and never fails the transaction."""
-    def say(message):
-        print(f'omarchy-himmelblau: {message}')
+def present(path):
+    """Whether path exists, itself and not what it links to. Unlike Path.exists(), only a
+    missing file counts as absent: anything else that stops the check is raised."""
     try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def finish_upgrade():
+    """Run by pacman after the companion or Omarchy changes: finish a companion upgrade that
+    only has to record the new version, and say what is wrong or left. It never rewrites a
+    sign-in file, never fails the transaction and never holds it up past HOOK_TIMEOUT."""
+    def say(message):
+        for line in str(message).splitlines():
+            print(f'omarchy-himmelblau: {line}', flush=True)
+    committing = threading.Lock()  # Taken for good before the state is written.
+    def give_up():
+        # An account lookup waits without limit on a himmelblaud that listens but is stuck.
+        with committing:
+            say(f'the checks did not finish in {HOOK_TIMEOUT} seconds, so himmelblaud may be stuck. '
+                'Nothing was changed. Before you reboot, run sudo systemctl restart himmelblaud, then '
+                'sudo omarchy-himmelblau doctor')
+            os._exit(0)
+    watchdog = threading.Timer(HOOK_TIMEOUT, give_up)
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        unreadable = None
+        try:
+            if not present(journal_path()) and not present(STATE):
+                return  # Not set up.
+        except OSError as error:
+            unreadable = error  # Can't tell: the login screen still gets checked first.
+        mismatched = changed_login_files()
+        if mismatched:
+            say('this release is made for a different Omarchy version. Do not log out or reboot '
+                'yet: until both match, the login screen signs in only the work account, with '
+                f'its PIN. {UPDATE_BOTH}')
+        if unreadable:
+            raise unreadable
         check_state_directory(allow_journal=True)
-        if journal_path().exists() or journal_path().is_symlink():
+        journal = present(journal_path())  # Looked for before and after: a command may be ending.
+        if root_command_running():
+            say('another omarchy-himmelblau root command is running. Once it finishes, run sudo '
+                'omarchy-himmelblau doctor before you reboot')
+            return
+        if journal and present(journal_path()):
             say('a root change was interrupted; run sudo omarchy-himmelblau recover')
             return
-        if read(STATE) is None:
-            return  # Not set up.
         version = load_state(any_version=True)['version']
         if version != VERSION and older_release(version) is None:
             say(f'the work sign-in setup is from {version}, which this companion cannot upgrade. '
-                'Run sudo omarchy-himmelblau rollback, then setup')
+                + start_again())
             return
-        pending = version != VERSION
-        if changed_login_files():
-            say('this release is made for a different Omarchy version. Do not log out or reboot '
-                'yet: until both match, the login screen signs in only the work account, with '
-                f'its PIN. {UPDATE_BOTH}' + (', then run sudo omarchy-himmelblau upgrade'
-                                            if pending else ''))
+        if mismatched:
             return
-        if pending:
-            say(f'the work sign-in setup is from {version}. Run sudo omarchy-himmelblau upgrade '
-                'before rebooting (omarchy update\'s post-update hook does it, if installed, but '
-                'not after an AUR upgrade, which comes later)')
-        say('restart the shell (omarchy-restart-shell) from an unlocked desktop, or log out '
-            'and back in, to load this release\'s lock plugin')
-    except Exception as error:  # A notice must never fail the package transaction.
-        say(f'could not check the setup ({error}); run sudo omarchy-himmelblau doctor')
+        if version != VERSION:
+            try:
+                upgrade(sign_in_files=False, before_commit=committing.acquire)
+            except Exception as error:
+                say(f'the work sign-in setup is still from {version}: {error}')
+                say('sort that out before you reboot; sudo omarchy-himmelblau upgrade tries again')
+                return
+            say('as the work account, check the lock plugin with omarchy-himmelblau status. Its new '
+                'version loads when you next log in, or run omarchy-restart-shell while unlocked')
+            return
+        issues = root_issues(load_state())
+        for issue in issues:
+            say(issue)
+        if issues:
+            say('sort that out before you reboot; sudo omarchy-himmelblau doctor checks again')
+    except (Exception, KeyboardInterrupt) as error:  # Never fail the package transaction.
+        say(f'could not check the setup ({str(error) or "interrupted"}); run sudo omarchy-himmelblau '
+            'doctor before you reboot')
+    finally:
+        watchdog.cancel()
 
 
 # Transactions. Every root change (setup, policy, repair, rollback) runs through
@@ -1597,15 +1664,8 @@ def transact(operation, state, files, verify=None, expected=None):
         check_state_file()
     new_state = serialize_state(state) if state is not None else None
     uid, gid = owner()
-    # Everything this change was checked against must still be as it was.
-    for path, record in (expected or {}).items():
-        if file_record(path) != record:
-            raise Error(f'{path} changed while {operation} was checking it; nothing was '
-                        f'written: review it, then run {operation} again')
-    refuse_acl_loss([STATE, *(path for path, *_ in files)])
-    # Whatever this change or its undo may create (each file is rewritten or recreated on
-    # undo) must not inherit a default ACL.
-    refuse_inherited_acl([STATE, journal_path(), *(path for path, *_ in files)])
+    refuse_changed(expected or {}, operation)
+    refuse_acls(files)
     journal = {
         'journal': JOURNAL_FORMAT, 'operation': operation,
         'state_before': b64(old_state),
@@ -1775,6 +1835,30 @@ def rollback(recovery_only=False):
     state = load_state(any_version=True)
     seen = snapshot(root_targets(state))
     require_no_live_locker(recovery_only)
+    transact('rollback', None, rollback_files(state), expected=seen)
+    reload_units()
+    print('Root managed files restored; Entra sign-in no longer works on this machine. greetd '
+          'reads Omarchy\'s config.toml again from the next boot.')
+
+
+def start_again(once_fixed='run sudo omarchy-himmelblau rollback, then setup'):
+    """How to leave a setup that can't be upgraded in place. rollback needs every graphical
+    session ended and ends work sign-in, so never recommend it while it would refuse the
+    files it finds, or while setup would then refuse this Omarchy."""
+    if changed_lock_files() or changed_login_files():
+        return ('Do not run rollback yet: this companion does not support this Omarchy version, '
+                'so work sign-in would not work after a new setup. '
+                f'{UPDATE_BOTH} first; for a setup from 0.6.x, follow the README instead')
+    try:
+        patch_source('lock-pam', stock_pam())
+        refuse_acls(rollback_files(load_state(any_version=True)))
+    except (Error, OSError) as error:
+        return f'{error}. Put that right first, then {once_fixed}'
+    return 'Run sudo omarchy-himmelblau rollback, then setup'
+
+
+def rollback_files(state):
+    """What rollback writes, or an Error if anything isn't as setup or pacman left it."""
     # Validate every target first: never partly restore over unrecognized edits.
     # While pambase is unchanged, everything rollback needs is in the root-owned state;
     # the running package's supported list is consulted only after an upgrade.
@@ -1817,10 +1901,14 @@ def rollback(recovery_only=False):
               None if entry['restore'] is None else base64.b64decode(entry['restore']),
               entry['restore_mode'], entry['restore_uid'], entry['restore_gid'])
              for entry in reversed(state['files'])]
-    transact('rollback', None, files + extra, expected=seen)
-    reload_units()
-    print('Root managed files restored; Entra sign-in no longer works on this machine. greetd '
-          'reads Omarchy\'s config.toml again from the next boot.')
+    return files + extra
+
+
+def refuse_acls(files):
+    """transact()'s ACL checks for the files it would write. Whatever the change or its undo
+    may create (each file is rewritten or recreated on undo) must not inherit one either."""
+    refuse_acl_loss([STATE, *(path for path, *_ in files)])
+    refuse_inherited_acl([STATE, journal_path(), *(path for path, *_ in files)])
 
 
 def refuse_acl_loss(paths):
@@ -1965,12 +2053,21 @@ def fixed_plugin_files():
                     f'{link.parent} and link the packaged plugin in its place; see '
                     '"Moving to the packaged plugin" in maintenance.md')
     info = packaged_plugin_files()
-    for name, wanted in info['upstream'].items():
-        target = LOCK.parent / name
-        data = read(target)
-        if data is None or digest(data) != wanted:
-            raise Error(f'Unsupported installed Omarchy lock source for fixed plugin. {UPDATE_BOTH}')
+    if changed_lock_files():
+        raise Error(f'Unsupported installed Omarchy lock source for fixed plugin. {UPDATE_BOTH}')
     return info
+
+
+def changed_lock_files():
+    """Omarchy lock files that differ from those the lock plugin was made from, or can't
+    be read. doctor and status both refuse them."""
+    def matches(name, wanted):
+        try:
+            return digest(read(LOCK.parent / name) or b'') == wanted
+        except (Error, OSError):
+            return False
+    return [name for name, wanted in manifest('fixed-plugin')['upstream'].items()
+            if not matches(name, wanted)]
 
 
 def lock_prerequisites():
@@ -2157,12 +2254,6 @@ def onboard_plugin(upn):
         os.symlink(PACKAGED_PLUGIN, link)
     # Enabling turns omarchy.lock off: check the link and the packaged files first.
     fixed_plugin_files()
-    # Ask before enabling, so leaving this prompt can't hide the last instruction below.
-    hook = home / '.config/omarchy/hooks/post-update.d' / POST_UPDATE_HOOK.name
-    if not hook.exists() and confirm('Install the omarchy update hook that finishes '
-                                     'companion upgrades?'):
-        step(['/usr/bin/omarchy', 'hook', 'install', 'post-update', str(POST_UPDATE_HOOK)], env,
-             'Installing the hook failed')
     for attempt in range(10):  # The running shell finds a new plugin a moment later.
         ours = [entry for entry in native_plugins() if entry['id'] == plugin]
         if ours or attempt == 9:
@@ -2226,11 +2317,12 @@ def main(argv=None):
                                     'the first sign-in (root)')
     prepare_parser.add_argument('--domain', required=True)
     prepare_parser.add_argument('--user', required=True)
-    # status is the same check as plugin-status; existing post-update hooks call it.
+    # status is the same check as plugin-status.
     for command in ('doctor', 'status', 'repair', 'plugin-status', 'locker-preflight'):
         sub.add_parser(command)
     sub.add_parser('upgrade', help='move an older release\'s setup to this release (root)')
-    sub.add_parser('upgrade-notice', help='print the step a package change left (root, pacman hook)')
+    sub.add_parser('finish-upgrade', help='finish an upgrade after a package change, or say what '
+                   'is left (root, pacman hook)')
     sub.add_parser('removal-check', help='refuse package removal while set up (root, pacman hook)')
     sub.add_parser('restore-nss', help='put himmelblau back in nsswitch.conf after omarchy-settings '
                    'replaces it (root, pacman hook)')
@@ -2277,8 +2369,8 @@ def main(argv=None):
             repair()
         elif args.command == 'upgrade':
             upgrade()
-        elif args.command == 'upgrade-notice':
-            upgrade_notice()
+        elif args.command == 'finish-upgrade':
+            finish_upgrade()
         elif args.command == 'removal-check':
             removal_check()
         elif args.command == 'restore-nss':

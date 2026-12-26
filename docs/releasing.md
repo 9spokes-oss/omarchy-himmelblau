@@ -59,7 +59,10 @@ adds or removes one, `upgrade` refuses the managed file set. Extend `upgrade` an
 tests for that change, or say in the release notes that the release needs
 `rollback`, then `setup`.
 
-A release that changes `lock-pam.after` makes `upgrade` refuse while a graphical
+A release that changes none of these finishes itself: the package's pacman hook runs
+`upgrade`, which then only records the new version.
+
+A release that changes `lock-pam.after` isn't finished by the hook, and makes `upgrade` refuse while a graphical
 session runs, so it needs a logout. Between the package upgrade and `upgrade`, the
 lock's setup check warns (`status` says "Root upgrade pending"), but the lock still
 locks. Say so in its release notes.

@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import tomllib
 from types import SimpleNamespace
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -125,7 +127,10 @@ class CompanionTest(unittest.TestCase):
         uids = patch.object(m.pwd, 'getpwuid', side_effect=lambda uid: self.principal if uid == 123456 else native_uid(uid))
         uids.start(); self.addCleanup(uids.stop)
         for path, fixture in [(m.STOCK_PAM, 'omarchy-lock-password'), (m.LOCK, 'Service.qml'),
-                              (m.LOCK.parent / 'LockView.qml', 'LockView.qml')]:
+                              (m.LOCK.parent / 'LockView.qml', 'LockView.qml'),
+                              (m.LOCK.parent / 'FingerprintModel.js', 'FingerprintModel.js'),
+                              (m.LOCK.parent / 'poster.sh', 'poster.sh'),
+                              (m.LOCK.parent / 'manifest.json', 'lock-manifest.json')]:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes((ROOT / 'tests/fixtures' / fixture).read_bytes())
         self.pambase = '20260616-1'
@@ -478,7 +483,7 @@ class CompanionTest(unittest.TestCase):
         state = m.load_state(); state['version'] = '0.0.1'; m.save_state(state)
         for action in (m.doctor, m.repair, lambda: m.policy(True), self.setup):
             with self.subTest(action=action):
-                with self.assertRaisesRegex(m.Error, 'run rollback, then setup'): action()
+                with self.assertRaisesRegex(m.Error, 'upgrade says how to move it'): action()
         m.rollback()
         self.assertFalse(m.STATE.exists()); self.assertFalse(m.PAM.exists())
         self.assertEqual(m.CONFIG.read_bytes(), self.before[m.CONFIG])
@@ -1033,7 +1038,7 @@ class CompanionTest(unittest.TestCase):
                 m.onboard()
 
     def test_onboard_after_setup_links_the_packaged_plugin_as_the_work_account(self):
-        ran = self.onboard_run(['n', 'n', 'n'])
+        ran = self.onboard_run([])  # It asks nothing.
         m.RECOVERY_ACCOUNT.write_bytes(b'alice@example.com\nalice\n123456\n')
         with patch.object(m, 'interactive', side_effect=lambda argv, env: ran.append(argv)):  # doctor fails.
             with self.assertRaisesRegex(m.Error, 'Do not reboot yet'):
@@ -1060,12 +1065,8 @@ class CompanionTest(unittest.TestCase):
             self.assertEqual(os.readlink(link), str(m.PACKAGED_PLUGIN))
             self.assertEqual(ran, [['/usr/bin/omarchy', 'plugin', 'enable', '9spokes.himmelblau-lock']])
             status.assert_called_once_with()
-            # Leaving the hook question stops before the lock changes.
-            ran.clear(); m.native_plugins.side_effect = None; m.native_plugins.return_value = listing
-            with patch.object(m, 'confirm', side_effect=m.Cancelled):
-                with self.assertRaises(m.Cancelled): m.onboard()
-            self.assertEqual(ran, [])
             # Run again: the link stays, and an enabled plugin isn't enabled again.
+            m.native_plugins.side_effect = None; m.native_plugins.return_value = listing
             listing[0]['enabled'] = True; ran.clear()
             m.onboard()
             self.assertEqual(ran, [])
@@ -1658,13 +1659,22 @@ class CompanionTest(unittest.TestCase):
         self.assertEqual(m.STATE.stat().st_mode & 0o777, 0o600)
         m.doctor()
 
-    def test_repair_view_preflight_precedes_new_pin_service_and_state_write(self):
+    def test_lock_source_preflight_precedes_every_root_write(self):
+        sources = [m.LOCK.parent / name for name in m.manifest('fixed-plugin')['upstream']]
+        self.assertEqual(len(sources), 5)
+        def refuses(action):
+            for path in sources:
+                original = path.read_bytes()
+                with self.subTest(path.name), patch.object(m, 'transact', side_effect=AssertionError('wrote')):
+                    path.write_bytes(original + b'\n')
+                    with self.assertRaisesRegex(m.Error, f'Unsupported current source: {path}'): action()
+                path.write_bytes(original)
+        refuses(self.setup)
         self.setup()
         m.PIN_PAM.unlink()
         before = m.STATE.read_bytes()
-        view=m.LOCK.parent/'LockView.qml';view.write_bytes(view.read_bytes()+b'// unknown\n')
-        with self.assertRaises(m.Error):m.repair()
-        self.assertEqual(m.STATE.read_bytes(),before);self.assertFalse(m.PIN_PAM.exists())
+        refuses(m.repair)
+        self.assertEqual(m.STATE.read_bytes(), before); self.assertFalse(m.PIN_PAM.exists())
 
     def test_malformed_state_exits_with_one_line_error(self):
         self.setup()
@@ -2540,8 +2550,8 @@ class CompanionTest(unittest.TestCase):
         self.previous_setup()
         state = m.load_state(any_version=True); state['version'] = '0.0.1'; m.save_state(state)
         self.assert_upgrade_refused(r'written by companion 0\.0\.1; upgrade accepts 0\.0\.9\. '
-                                    'Run rollback, then setup')
-        with self.assertRaisesRegex(m.Error, 'run rollback, then setup'): m.doctor()
+                                    'Run sudo omarchy-himmelblau rollback, then setup')
+        with self.assertRaisesRegex(m.Error, 'omarchy-himmelblau upgrade says how to move it'): m.doctor()
 
     def test_upgrade_refuses_anything_the_previous_release_did_not_write(self):
         previous = self.previous_setup()
@@ -2557,10 +2567,15 @@ class CompanionTest(unittest.TestCase):
             ('recorded lock service from another release', f'{m.PAM} is not what companion 0.0.9 wrote',
              lambda: previous.update({'lock-pam': 'f' * 64}),
              lambda: previous.update({'lock-pam': m.digest(old_pam)})),
-            ('watched system-login', 'Watched file changed(.|\n)*run rollback, then setup',
+            # rollback refuses these as well, so it is not the way out.
+            ('watched system-login', 'Watched file changed(.|\n)*Rollback refuses: .* changed since setup'
+             '.*Put that right first, then run upgrade again$',
              lambda: m.SYSTEM_LOGIN.write_bytes(old_login + b'# aad-tool\n'),
              lambda: m.SYSTEM_LOGIN.write_bytes(old_login)),
-            ('pambase upgraded too', 'pambase 20990101-1 is installed',
+            ('stray pacnew', 'Rollback refuses: .*pacnew exists but pambase is unchanged.*then run upgrade again$',
+             lambda: m.pacnew(m.SYSTEM_AUTH).write_bytes(self.pristine('system-auth')),
+             m.pacnew(m.SYSTEM_AUTH).unlink),
+            ('pambase upgraded too', 'pambase 20990101-1 is installed(.|\n)*Rollback refuses: .*then run upgrade again$',
              lambda: setattr(self, 'pambase', '20990101-1'), lambda: setattr(self, 'pambase', '20260616-1')),
             ('output this release cannot change', f'Upgrade cannot change {m.PIN_PAM}',
              lambda: setattr(m, 'PIN_PAM_CONTENT', b'# a new service\n'),
@@ -2579,7 +2594,12 @@ class CompanionTest(unittest.TestCase):
         self.previous_setup()
         before = m.CONFIG.read_bytes()
         state = m.STATE.read_bytes()
-        with self.changed_before_transaction(m.CONFIG, before + b'# edited\n'):
+        checks = m.root_issues
+        def edited_meanwhile(state):  # Between the checks and the write.
+            issues = checks(state)
+            m.CONFIG.write_bytes(before + b'# edited\n')
+            return issues
+        with patch.object(m, 'root_issues', edited_meanwhile):
             with self.assertRaisesRegex(m.Error, f'{m.CONFIG} changed while upgrade was checking it'):
                 m.upgrade()
         self.assertEqual(m.STATE.read_bytes(), state)
@@ -2613,7 +2633,7 @@ class CompanionTest(unittest.TestCase):
             m.main(['upgrade'])
             upgrade.assert_called_once_with()
 
-    # Notices and the plugin check behind omarchy update's hook.
+    # The pacman hooks and the plugin check.
 
     def test_onboard_checks_everything_before_it_enables_the_plugin(self):
         packaged, link, listing = self.fixed_plugin_fixture()
@@ -2623,8 +2643,7 @@ class CompanionTest(unittest.TestCase):
         def onboard_plugin():
             with patch.object(m, 'interactive', interactive), \
                  patch.object(m, 'user_environment', return_value={}), \
-                 patch.object(m, 'native_plugins', return_value=listing), \
-                 patch.object(m, 'confirm', return_value=False):
+                 patch.object(m, 'native_plugins', return_value=listing):
                 m.onboard_plugin('alice@example.com')
         with patch.object(m, 'lock_prerequisites'):
             link.unlink(); shutil.copytree(packaged, link)  # 0.7.3's omarchy plugin add
@@ -2695,43 +2714,234 @@ class CompanionTest(unittest.TestCase):
                                  '[Action]', lines[5], 'When = PreTransaction',
                                  'Exec = /usr/bin/omarchy-himmelblau removal-check', 'AbortOnFail'])
 
-    def notice(self):
+    def finish_upgrade(self):
         before = m.sys.stdout.getvalue()
-        m.upgrade_notice()  # Never raises.
+        m.finish_upgrade()  # Never raises.
         return m.sys.stdout.getvalue()[len(before):]
 
-    def test_upgrade_notice_names_the_step_left_and_never_fails(self):
-        self.assertEqual(self.notice(), '')  # Not set up.
-        self.setup()
-        restart = 'restart the shell (omarchy-restart-shell) from an unlocked desktop'
-        self.assertIn(restart, self.notice())
-        state = m.load_state(); state['version'] = '0.0.9'; m.save_state(state)
-        self.releases = {'0.0.9': {'lock-pam': 'b' * 64}}
-        manifest = m.manifest
-        with patch.object(m, 'manifest', lambda name: self.releases if name == 'releases' else manifest(name)):
-            self.assertIn('setup is from 0.0.9. Run sudo omarchy-himmelblau upgrade before rebooting', self.notice())
-            state['version'] = '0.0.1'; m.save_state(state)
-            notice = self.notice()
-            self.assertIn('from 0.0.1, which this companion cannot upgrade. Run sudo omarchy-himmelblau rollback, then setup',
-                          notice)
-            self.assertNotIn(restart, notice)
-        m.journal_path().write_text('{}'); m.journal_path().chmod(0o600)
-        self.assertIn('run sudo omarchy-himmelblau recover', self.notice())
-        m.journal_path().unlink()
-        m.STATE.write_text('not json')
-        self.assertIn('could not check the setup', self.notice())
+    def test_finish_upgrade_records_the_new_version_and_rewrites_no_sign_in_file(self):
+        self.assertEqual(self.finish_upgrade(), '')  # Not set up.
+        self.previous_setup(admin=True)
+        m.PACMAN_LOCK.parent.mkdir(parents=True); m.PACMAN_LOCK.touch()  # As in the transaction.
+        before = {entry['path']: Path(entry['path']).read_bytes()
+                  for entry in m.load_state(any_version=True)['files']}
+        atomic, written = m.atomic, []
+        def record(path, *args):
+            written.append(path)
+            return atomic(path, *args)
+        with patch.object(m, 'atomic', record): output = self.finish_upgrade()
+        self.assertIn(f'upgraded from companion 0.0.9 to {m.VERSION}', output)
+        self.assertIn('omarchy-restart-shell', output)
+        self.assertEqual(written, [m.STATE])
+        self.assertEqual({path: Path(path).read_bytes() for path in before}, before)
+        m.require_no_live_locker.assert_not_called()
+        m.doctor()
+        self.assertEqual(self.finish_upgrade(), '')  # Every later Omarchy upgrade: nothing to say,
+        m.LOCK.write_bytes(b'changed')  # unless it changed the lock this release was made from.
+        self.assertIn(f'Unsupported current source: {m.LOCK}. Update Omarchy', self.finish_upgrade())
+
+    def test_finish_upgrade_leaves_a_lock_service_change_to_the_user(self):
+        self.previous_setup(pam=b'# previous release lock service\n')
+        before = (m.STATE.read_bytes(), m.PAM.read_bytes())
+        output = self.finish_upgrade()  # Even with no session running.
+        self.assertIn('still from 0.0.9: this release changes the lock\'s sign-in service, so log out', output)
+        self.assertIn('sudo omarchy-himmelblau upgrade tries again', output)
+        self.assertNotIn('omarchy-restart-shell', output)
+        self.assertEqual((m.STATE.read_bytes(), m.PAM.read_bytes()), before)
+        self.assertFalse(m.journal_path().exists())
+        m.upgrade(); m.doctor()
+
+    def test_finish_upgrade_never_fails_and_changes_nothing_it_cannot_finish(self):
+        previous = self.previous_setup()
+        pin, nsswitch = m.PIN_PAM.read_bytes(), m.NSSWITCH.read_bytes()
+        state = m.STATE.read_bytes()
+        def journal():
+            m.journal_path().write_text('{}'); m.journal_path().chmod(0o600)
+        def restore():
+            m.STATE.write_bytes(state); m.PIN_PAM.write_bytes(pin); m.NSSWITCH.write_bytes(nsswitch)
+            self.greetd_exec = GREETD_OURS
+            m.journal_path().unlink(missing_ok=True)
+        unlisted = json.dumps({**json.loads(state), 'version': '0.0.1'}).encode()
+        cases = [
+            ('managed file edited', lambda: m.PIN_PAM.write_bytes(b'edited'),
+             f'still from 0.0.9: Upgrade refuses managed drift: {m.PIN_PAM}'),
+            ('greetd overridden', lambda: setattr(self, 'greetd_exec', GREETD_STOCK),
+             'still from 0.0.9: greetd does not read'),
+            ('nsswitch.conf reset', lambda: m.NSSWITCH.write_bytes(b'passwd: files\n'),
+             f'still from 0.0.9: {m.NSSWITCH} has no himmelblau source for passwd'),
+            ('unlisted release', lambda: m.STATE.write_bytes(unlisted),
+             'from 0.0.1, which this companion cannot upgrade. Run sudo omarchy-himmelblau rollback, then setup'),
+            ('interrupted change', journal, 'run sudo omarchy-himmelblau recover'),
+            ('unreadable state', lambda: m.STATE.write_text('not json'), 'could not check the setup'),
+        ]
+        for name, apply, message in cases:
+            with self.subTest(name):
+                apply()
+                before = m.STATE.read_bytes()
+                # As in production, the account doesn't resolve without its NSS source.
+                lookup = (KeyError if b'himmelblau' not in m.NSSWITCH.read_bytes() else m.pwd.getpwnam.side_effect)
+                with patch.object(m.pwd, 'getpwnam', side_effect=lookup): output = self.finish_upgrade()
+                self.assertIn(message, output)
+                self.assertNotIn('omarchy-restart-shell', output)
+                if 'rollback' in output: self.assertEqual(name, 'unlisted release')  # It refuses the others too.
+                self.assertEqual(m.STATE.read_bytes(), before)
+                restore()
+        with patch.object(m, 'upgrade', side_effect=m.Error('Another omarchy-himmelblau root command is running')):
+            self.assertIn('Another omarchy-himmelblau root command is running', self.finish_upgrade())
+        self.assertEqual(m.STATE.read_bytes(), state)
+        self.assertIn('upgraded from companion 0.0.9', self.finish_upgrade())
+        m.doctor()
+
+    def test_finish_upgrade_reports_what_would_break_the_next_sign_in(self):
+        # The per-account hook this replaced ran doctor's checks after every Omarchy update.
+        issue = 'himmelblaud is disabled, so Entra accounts cannot sign in after a reboot. Enable them'
+        self.previous_setup()
+        for version in ('0.0.9', m.VERSION):
+            with self.subTest(version):
+                state = m.load_state(any_version=True); state['version'] = version; m.save_state(state)
+                with patch.object(m, 'service_issues', return_value=[issue]):
+                    output = self.finish_upgrade()
+                self.assertIn(issue, output)
+                self.assertIn('before you reboot', output)
+                self.assertEqual(m.load_state(any_version=True)['version'], version)
+        for name in m.manifest('fixed-plugin')['upstream']:
+            with self.subTest(name):
+                path = m.LOCK.parent / name; original = path.read_bytes()
+                path.write_bytes(original + b'\n')
+                output = self.finish_upgrade()
+                with self.assertRaisesRegex(m.Error, 'Unsupported current source'): m.doctor()  # It agrees.
+                path.write_bytes(original)
+                self.assertIn(name, output)
+                self.assertIn('Update Omarchy and omarchy-himmelblau', output)
+        self.assertEqual(self.finish_upgrade(), '')
+
+    def test_finish_upgrade_warns_of_a_changed_login_screen_before_anything_else(self):
+        self.previous_setup()
+        state = m.load_state(any_version=True); state['version'] = '0.0.1'
+        def journal():
+            m.journal_path().write_text('{}'); m.journal_path().chmod(0o600)
+        for name, apply, message in (('unlisted release', lambda: m.save_state(state), 'Do not run rollback yet'),
+                                     ('interrupted change', journal, 'omarchy-himmelblau recover'),
+                                     ('unreadable state', lambda: (m.journal_path().unlink(), m.STATE.write_text('x')),
+                                      'could not check the setup')):
+            with self.subTest(name):
+                apply()
+                with patch.object(m, 'SPLASH', self.base / 'changed-splash'): output = self.finish_upgrade()
+                self.assertIn(message, output)
+                self.assertLess(output.index('Do not log out or reboot yet'), output.index(message))
+        m.STATE.unlink(); m.STATE.symlink_to(self.base / 'elsewhere')  # Unreadable, not absent.
+        with patch.object(m, 'SPLASH', self.base / 'changed-splash'): output = self.finish_upgrade()
+        self.assertRegex(output, '(?s)Do not log out or reboot yet.*could not check the setup')
+
+    def test_finish_upgrade_recommends_rollback_only_while_it_would_run(self):
+        self.previous_setup()
+        state = m.load_state(any_version=True); state['version'] = '0.0.1'; m.save_state(state)
+        self.assertIn('Run sudo omarchy-himmelblau rollback, then setup', self.finish_upgrade())
+        m.PIN_PAM.write_bytes(b'edited')
+        output = self.finish_upgrade()
+        self.assertIn(f'Rollback refuses managed drift: {m.PIN_PAM}. Put that right first', output)
+        self.assertNotIn('Run sudo omarchy-himmelblau rollback', output)
+        with self.assertRaisesRegex(m.Error, 'Rollback refuses managed drift'): m.rollback()
+        m.PIN_PAM.write_bytes(m.PIN_PAM_CONTENT)
+        with self.acl_on((m.SYSTEM_AUTH, 'system.posix_acl_access')):
+            self.assertRegex(self.finish_upgrade(), f'Extended ACL refused .*: {m.SYSTEM_AUTH}. Put that right first')
+        # setup would refuse these, which would leave the machine without work sign-in.
+        for path in (m.LOCK, m.LOCK.parent / 'poster.sh', m.STOCK_PAM):
+            with self.subTest(path.name):
+                original = path.read_bytes(); path.write_bytes(original + b'\n')
+                output = self.finish_upgrade()
+                path.write_bytes(original)
+                self.assertNotIn('Run sudo omarchy-himmelblau rollback', output)
+                self.assertRegex(output, 'Do not run rollback yet: this companion|not the supported pristine version')
+        self.assertIn('Run sudo omarchy-himmelblau rollback, then setup', self.finish_upgrade())
+        m.rollback(); self.setup(); m.doctor()
+
+    def test_finish_upgrade_reports_a_state_directory_it_cannot_inspect(self):
+        self.previous_setup()
+        lstat = os.lstat
+        def fails(path, *args, **kwargs):
+            if Path(path) in (m.STATE, m.journal_path()): raise OSError(5, 'Input/output error')
+            return lstat(path, *args, **kwargs)
+        with patch.object(m.os, 'lstat', fails), patch.object(m, 'SPLASH', self.base / 'changed-splash'):
+            output = self.finish_upgrade()
+        self.assertRegex(output, r'(?s)Do not log out or reboot yet.*could not check the setup \(.*Input/output error')
+
+    def test_finish_upgrade_does_not_take_a_running_command_for_an_interrupted_one(self):
+        self.previous_setup()
+        seen = []
+        @m.exclusive
+        def running():
+            m.journal_path().write_text('{}'); m.journal_path().chmod(0o600)
+            output = self.finish_upgrade()
+            self.assertIn('another omarchy-himmelblau root command is running', output)
+            self.assertNotIn('recover', output)
+            seen.append(True)
+        running()
+        self.assertEqual(seen, [True])
+        self.assertIn('omarchy-himmelblau recover', self.finish_upgrade())  # Now it is one.
+
+    def test_an_interrupted_finish_upgrade_leaves_no_journal(self):
+        self.previous_setup()
+        atomic = m.atomic
+        def before(path, *args): raise KeyboardInterrupt
+        def after(path, *args):
+            atomic(path, *args)
+            raise KeyboardInterrupt
+        for name, crash, version in (('before the write', before, '0.0.9'), ('after it', after, m.VERSION)):
+            with self.subTest(name):
+                with patch.object(m, 'atomic', crash):
+                    self.assertIn('could not check the setup (interrupted)', self.finish_upgrade())
+                self.assertFalse(m.journal_path().exists())
+                self.assertEqual(m.load_state(any_version=True)['version'], version)
+        m.doctor()
+
+    def test_finish_upgrade_gives_up_on_a_stuck_daemon_but_never_mid_write(self):
+        self.previous_setup()
+        released = threading.Event()
+        def stuck(user):
+            self.assertTrue(released.wait(10))
+            raise KeyError(user)
+        before = m.STATE.read_bytes()
+        with patch.object(m, 'HOOK_TIMEOUT', 0.1), patch.object(m.pwd, 'getpwnam', stuck), \
+                patch.object(m.os, '_exit', side_effect=lambda code: released.set()) as leave:
+            output = self.finish_upgrade()
+        leave.assert_called_once_with(0)
+        self.assertIn('himmelblaud may be stuck. Nothing was changed', output)
+        self.assertEqual(m.STATE.read_bytes(), before)
+        save = m.save_state
+        def slow(state):
+            time.sleep(0.5)
+            save(state)
+        with patch.object(m, 'HOOK_TIMEOUT', 0.3), patch.object(m, 'save_state', slow), \
+                patch.object(m.os, '_exit') as leave:
+            self.assertIn('upgraded from companion 0.0.9', self.finish_upgrade())
+            leave.assert_not_called()
+        m.doctor()
+
+    def test_upgrade_hook_follows_the_nsswitch_one_and_covers_omarchy(self):
+        hook = (ROOT / 'hooks/omarchy-himmelblau-upgrade.hook').read_text()
+        lines = [line.strip() for line in hook.splitlines() if line.strip() and not line.startswith('#')]
+        self.assertEqual(lines, ['[Trigger]', 'Operation = Install', 'Operation = Upgrade', 'Type = Package',
+                                 'Target = omarchy-himmelblau', 'Target = omarchy', 'Target = omarchy-settings',
+                                 '[Action]', lines[8], 'When = PostTransaction',
+                                 'Exec = /usr/bin/omarchy-himmelblau finish-upgrade'])
+        # pacman orders hooks by name without the suffix: "a.hook" runs before "a-b.hook".
+        ours = sorted(path.name.removesuffix('.hook') for path in (ROOT / 'hooks').glob('*.hook'))
+        self.assertLess(ours.index('omarchy-himmelblau-nss'), ours.index('omarchy-himmelblau-upgrade'))
 
     def test_mismatched_omarchy_warns_against_logging_out(self):
         self.setup()
         with patch.object(m, 'SPLASH', self.base / 'changed-splash'):
-            notice = self.notice()
-            self.assertIn('Do not log out or reboot yet', notice)
-            self.assertNotIn('restart the shell', notice)
-            self.assertNotIn('run sudo omarchy-himmelblau upgrade', notice)
-            state = m.load_state(); state['version'] = '0.0.9'; m.save_state(state)
+            state = m.load_state()
             manifest = m.manifest
-            with patch.object(m, 'manifest', lambda name: {'0.0.9': {'lock-pam': 'b' * 64}} if name == 'releases' else manifest(name)):
-                self.assertIn('Update Omarchy and omarchy-himmelblau, then run sudo omarchy-himmelblau upgrade', self.notice())
+            for version in (m.VERSION, '0.0.9'):  # Finished already, and waiting for Omarchy.
+                state['version'] = version; m.save_state(state)
+                with patch.object(m, 'manifest', lambda name: {'0.0.9': {'lock-pam': 'b' * 64}} if name == 'releases' else manifest(name)):
+                    output = self.finish_upgrade()
+                self.assertIn('Do not log out or reboot yet', output)
+                self.assertIn('Update Omarchy and omarchy-himmelblau', output)
+                self.assertNotIn('omarchy-restart-shell', output)
+                self.assertEqual(m.load_state(any_version=True)['version'], version)
             state['version'] = m.VERSION; m.save_state(state)
             # doctor reports the login screen even when the lock source changed too.
             before = len(m.sys.stdout.getvalue())
