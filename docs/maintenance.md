@@ -17,6 +17,12 @@ Himmelblau's messages, and a script stood in for the PIN change helper.
   before the machine slept. The screen stayed locked both times.
 - A failed PIN reset keeps the reason PAM gave. With the real lock service back, a wrong
   password was refused and the right one unlocked.
+- With what a later review found also fixed: a password typed but not sent was erased when the
+  display blanked, so Enter alone no longer unlocked, and half of one was erased with a note to
+  start again. A lock request dropped a sign-in at a prompt and said so. A PIN reset that had
+  reported success stayed a success when a lock request came before the helper exited.
+- With 640x400 logical pixels and one free line, the number to match won over a long prompt and
+  over that note.
 - Not covered: how the lock looks after a resume (the VM's display stayed off, with virtio-gpu
   errors in the kernel log), an Entra sign-in or PIN reset, Omarchy 4.6.3, and more than one
   screen.
