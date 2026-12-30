@@ -379,7 +379,12 @@ Item {
     eraseTyping()
     // A sign-in left at a prompt isn't there for whoever wakes the machine, nor
     // is a PIN change, which could still come to ask for the new PIN.
-    if (awaitingResponse || pinRecovery) dropPasswordAttempt()
+    if (awaitingResponse || pinRecovery) {
+      var signingIn = !pinRecovery
+      dropPasswordAttempt()
+      // Or the rest of a one-time code would be typed as the PIN.
+      if (signingIn) conversationMessage = "Sign-in stopped while you were away. Start it again."
+    }
     if (!lockRequested || !fingerprintPaused) return
     // logind holds a suspend for its inhibitor delay, at most 15 seconds here.
     fingerprintResumeTimer.ticksLeft = 20
@@ -444,7 +449,9 @@ Item {
     if (enteredPassword === "") return
     enteredPassword = ""
     typingErased = awaitingResponse
-    conversationMessage = joinMessages(conversationMessage, "Cleared when the display turned off. Type it again from the start.")
+    // Above what PAM said, whose last line (a number to match) shows first.
+    var note = "Cleared when the display turned off. Type it again from the start."
+    if (!conversationMessage.startsWith(note)) conversationMessage = joinMessages(note, conversationMessage)
   }
 
   function runBlank() {

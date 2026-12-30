@@ -317,7 +317,7 @@ for (const end of [
   assert.equal(s.authenticatingPassword, false);
   assert.equal(s.awaitingResponse, false);
   assert.equal(s.promptMessage, '');
-  assert.equal(s.conversationMessage, '');
+  assert.ok(['', 'Sign-in stopped while you were away. Start it again.'].includes(s.conversationMessage));
   assert.equal(s.enteredPassword, '');
 }
 
@@ -464,6 +464,20 @@ s.submitPassword('dummy-pin');
 s.passwordPam.complete(1);
 assert.equal(s.conversationMessage, '');
 
+// A sign-in dropped at a prompt says so, or the rest of a code would be typed as a PIN.
+for (const blankFirst of [false, true]) {
+  s = harness();
+  s.submitPassword('dummy-pin');
+  s.passwordPam.ask('PIN: ');
+  s.passwordPam.ask('Code: ', true);
+  s.enteredPassword = '42';
+  if (blankFirst) s.runBlank();
+  s.noteSleepRequested();
+  assert.equal(s.enteredPassword, '');
+  assert.equal(s.awaitingResponse, false);
+  assert.equal(s.conversationMessage, 'Sign-in stopped while you were away. Start it again.');
+}
+
 // Suspending stops a PIN change, at a prompt or before it: whoever wakes the machine
 // must not be asked for the new PIN.
 for (const line of [{ type: 'prompt', visible: false, text: 'New PIN:' }, { type: 'info', text: 'Number: 42' }]) {
@@ -478,6 +492,7 @@ for (const line of [{ type: 'prompt', visible: false, text: 'New PIN:' }, { type
   assert.equal(recovery.stdinEnabled, false);
   assert.equal(s.awaitingResponse, false);
   assert.equal(s.enteredPassword, '');
+  assert.match(s.conversationMessage, /^PIN change stopped/);
   recovery.line({ type: 'prompt', visible: false, text: 'New PIN:' });
   assert.equal(s.awaitingResponse, false);
   s.submitPassword('dummy-new');
@@ -508,7 +523,9 @@ s.passwordPam.ask('Code: ', true);
 s.enteredPassword = '4242';
 s.runBlank();
 s.runBlank(); // Blanking again changes nothing.
-assert.equal(s.conversationMessage, 'Number: 76\nCleared when the display turned off. Type it again from the start.');
+s.enteredPassword = '42';
+s.runBlank(); // Nor does erasing again say it twice.
+assert.equal(s.conversationMessage, 'Cleared when the display turned off. Type it again from the start.\nNumber: 76');
 assert.equal(s.enteredPassword, '');
 assert.equal(s.awaitingResponse, true);
 s.submitPassword('');
@@ -916,6 +933,9 @@ assert.equal(k.latestLines('Setup key: 1\nCode:', '', 1, 20), 'Setup key: 1\nCod
 assert.equal(k.latestLines('Approve for ContosoInternational using', 'Number: 76', 3, 20), 'Number: 76');
 assert.equal(k.latestLines('Approve for ContosoInternational using', 'Number: 76', 4, 20), 'Approve for ContosoInternational using\nNumber: 76');
 assert.equal(k.latestLines('x'.repeat(41), 'Number: 76', 3, 20), 'Number: 76'); // Too long for any row.
+assert.equal(k.latestLines('x'.repeat(41), 'Number: 76', 4, 20), `${'x'.repeat(41)}\nNumber: 76`);
+// A screen that has no width yet must not hang the lock.
+for (const columns of [0, -8, 0.5, NaN]) assert.match(k.latestLines('Code:', 'Number: 76', 3, columns), /Number: 76$/);
 
 // Contracts with the companion, with PamContext and with the PAM text rendering.
 assert.match(service, /path: "\/etc\/pam.d\/omarchy-himmelblau-lock-password"/);

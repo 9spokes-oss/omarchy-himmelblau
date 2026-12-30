@@ -79,7 +79,9 @@ PanelWindow {
       for (let word of line.split(" ")) {
         if (used > 0 && used + 1 + word.length > columns) { rows++; used = 0 }
         used += (used > 0 ? 1 : 0) + word.length
-        while (used > columns) { rows++; used -= columns }
+        // Never a loop: a screen can have no width yet.
+        const over = Math.ceil(used / Math.max(1, columns)) - 1
+        if (over > 0) { rows += over; used -= over * Math.max(1, columns) }
       }
       return rows
     }

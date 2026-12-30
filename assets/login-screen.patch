@@ -41,7 +41,7 @@
  
    anchors {
      top: true
-@@ -66,6 +70,43 @@
+@@ -66,6 +70,45 @@
      password.revealed = shown && field.visible
    }
  
@@ -54,7 +54,9 @@
 +      for (let word of line.split(" ")) {
 +        if (used > 0 && used + 1 + word.length > columns) { rows++; used = 0 }
 +        used += (used > 0 ? 1 : 0) + word.length
-+        while (used > columns) { rows++; used -= columns }
++        // Never a loop: a screen can have no width yet.
++        const over = Math.ceil(used / Math.max(1, columns)) - 1
++        if (over > 0) { rows += over; used -= over * Math.max(1, columns) }
 +      }
 +      return rows
 +    }
@@ -85,7 +87,7 @@
    Logo {
      id: logo
      anchors.centerIn: parent
-@@ -117,6 +158,7 @@
+@@ -117,6 +160,7 @@
        // The field's own shade, over which it is drawn.
        cutout: Qt.tint(window.colors.background, Qt.rgba(0, 0, 0, 0.05))
        crossed: !window.password.revealed
@@ -93,7 +95,7 @@
  
        MouseArea {
          anchors.fill: parent
-@@ -132,7 +174,7 @@
+@@ -132,7 +176,7 @@
        width: field.contentEnd - x
        height: parent.height
        clip: true
@@ -102,7 +104,7 @@
  
        Text {
          id: shown
-@@ -146,10 +188,28 @@
+@@ -146,10 +190,28 @@
        }
      }
  
@@ -132,7 +134,7 @@
  
        Rectangle {
          required property int index
-@@ -238,17 +298,23 @@
+@@ -238,17 +300,23 @@
      }
    }
  
@@ -160,7 +162,7 @@
    }
  
    // Keys arrive through an invisible TextInput rather than a plain Item
-@@ -275,14 +341,16 @@
+@@ -275,14 +343,16 @@
      // when more than one is configured. Escape (or Ctrl+[) is the shell's to
      // handle.
      Keys.onReleased: event => {
@@ -178,7 +180,7 @@
          field.visible, window.layouts.count
        )
        if (action === "toggleReveal") {
-@@ -295,7 +363,8 @@
+@@ -295,7 +365,8 @@
        } else if (action === "dismiss") {
          window.shell.dismiss()
        } else if (action === "submit") {

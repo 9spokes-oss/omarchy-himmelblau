@@ -123,7 +123,7 @@
      resumeFingerprint()
      nudgeFingerprint()
    }
-@@ -324,8 +376,10 @@
+@@ -324,8 +376,15 @@
    // then takes both away again if nothing else happens. The idle service
    // repeats the same request without sleeping, so the sleep has to be seen.
    function noteSleepRequested() {
@@ -132,11 +132,16 @@
 +    eraseTyping()
 +    // A sign-in left at a prompt isn't there for whoever wakes the machine, nor
 +    // is a PIN change, which could still come to ask for the new PIN.
-+    if (awaitingResponse || pinRecovery) dropPasswordAttempt()
++    if (awaitingResponse || pinRecovery) {
++      var signingIn = !pinRecovery
++      dropPasswordAttempt()
++      // Or the rest of a one-time code would be typed as the PIN.
++      if (signingIn) conversationMessage = "Sign-in stopped while you were away. Start it again."
++    }
      if (!lockRequested || !fingerprintPaused) return
      // logind holds a suspend for its inhibitor delay, at most 15 seconds here.
      fingerprintResumeTimer.ticksLeft = 20
-@@ -383,8 +437,19 @@
+@@ -383,8 +442,21 @@
      armFingerprintRetry(FingerprintModel.MATCH_RETRY_MS)
    }
  
@@ -147,7 +152,9 @@
 +    if (enteredPassword === "") return
 +    enteredPassword = ""
 +    typingErased = awaitingResponse
-+    conversationMessage = joinMessages(conversationMessage, "Cleared when the display turned off. Type it again from the start.")
++    // Above what PAM said, whose last line (a number to match) shows first.
++    var note = "Cleared when the display turned off. Type it again from the start."
++    if (!conversationMessage.startsWith(note)) conversationMessage = joinMessages(note, conversationMessage)
 +  }
 +
    function runBlank() {
@@ -156,7 +163,7 @@
      // Whoever comes back may type a password before the prompt is lit again.
      responseVisible = false
      if (!blankProcess.running) blankProcess.running = true
-@@ -393,6 +458,21 @@
+@@ -393,6 +465,21 @@
    function submitPassword(value) {
      var password = String(value || "")
      if (!lockRequested) return
@@ -178,7 +185,7 @@
      if (authenticatingPassword) {
        answerPrompt(password)
        return
-@@ -487,6 +567,7 @@
+@@ -487,6 +574,7 @@
  
    function clearConversation() {
      heldMessage.stop()
@@ -186,7 +193,7 @@
      awaitingResponse = false
      promptMessage = ""
      responseVisible = false
-@@ -495,6 +576,12 @@
+@@ -495,6 +583,12 @@
      conversationErrors = ""
    }
  
@@ -199,7 +206,7 @@
    // Escape while PAM waits: drop the attempt without counting it as a failure.
    function cancelPasswordAttempt() {
      if (!authenticatingPassword) return
-@@ -503,6 +590,11 @@
+@@ -503,6 +597,11 @@
    }
  
    function dropPasswordAttempt() {
@@ -211,7 +218,7 @@
      authenticatingPassword = false
      pendingPassword = ""
      enteredPassword = ""
-@@ -532,6 +624,133 @@
+@@ -532,6 +631,133 @@
      runWake()
    }
  
@@ -345,7 +352,7 @@
    function startFingerprint() {
      if (!lockRequested || !sessionLock.secure || !fingerprintConfigured || fingerprintPaused) return
      if (fingerprintPam.active || fingerprintAuthenticating) return
-@@ -676,6 +895,9 @@
+@@ -676,6 +902,9 @@
          onPasswordTextEdited: function(password) { root.enteredPassword = password }
          onSubmitPassword: function(password) { root.submitPassword(password) }
          onCancelRequested: root.cancelPasswordAttempt()
@@ -355,7 +362,7 @@
          onClearFailureRequested: root.failureMessage = ""
          onWakeRequested: root.runWake()
        }
-@@ -711,6 +933,7 @@
+@@ -711,6 +940,7 @@
        failureMessage: ""
        failedAttempts: 0
        inputEnabled: false
@@ -363,7 +370,7 @@
        loadBackground: root.previewVisible
        passwordText: ""
      }
-@@ -724,7 +947,7 @@
+@@ -724,7 +954,7 @@
  
    PamContext {
      id: passwordPam
@@ -372,7 +379,7 @@
      user: root.userName
  
      onPamMessage: root.handlePasswordMessage()
-@@ -923,7 +1146,7 @@
+@@ -923,7 +1153,7 @@
    Process {
      id: posterProc
      property string sourcePath: ""
@@ -381,7 +388,7 @@
      stdout: StdioCollector { id: posterOutput; waitForEnd: true }
      onExited: function(exitCode) {
        if (sourcePath !== root.backgroundPath) {
-@@ -1078,14 +1301,56 @@
+@@ -1078,14 +1308,56 @@
      }
    }
  
@@ -439,7 +446,7 @@
      watchChanges: true
      printErrors: false
      onLoaded: root.passwordPamConfigured = true
-@@ -1093,10 +1358,50 @@
+@@ -1093,10 +1365,50 @@
      onFileChanged: reload()
    }
  
@@ -492,7 +499,7 @@
  
      strandedLock = false
      strandedLockResolved = false
-@@ -1115,7 +1420,10 @@
+@@ -1115,7 +1427,10 @@
      target: "lock"
  
      function lock(): string {
@@ -504,7 +511,7 @@
        // omarchy-system-sleep-lock asks for the lock before every suspend.
        if (root.currentlyLocked()) root.noteSleepRequested()
        if (!root.currentlyLocked() && !root.beginLock()) return "failed"
-@@ -1141,9 +1449,14 @@
+@@ -1141,9 +1456,14 @@
          secure: sessionLock.secure,
          realScreens: root.realScreenCount(),
          passwordPam: root.passwordPamConfigured,
