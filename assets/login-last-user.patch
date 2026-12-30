@@ -13,7 +13,7 @@ diff --git a/ui/greeter.qml b/ui/greeter.qml
    // default/splash/login-session, which autologin starts too.
    readonly property var session: ["/usr/share/omarchy/default/splash/login-session"]
  
-@@ -118,8 +123,35 @@
+@@ -119,8 +124,35 @@
      phase = "password"
      fakeProgress.stop()
      progress = 0
@@ -49,7 +49,7 @@ diff --git a/ui/greeter.qml b/ui/greeter.qml
    function cancel() {
      if (Greetd.state === GreetdState.Launching || Greetd.state === GreetdState.Launched) return
      if (Greetd.state !== GreetdState.Inactive) Greetd.cancelSession()
-@@ -177,6 +209,7 @@
+@@ -178,6 +210,7 @@
      }
  
      function onReadyToLaunch() {
@@ -57,7 +57,7 @@ diff --git a/ui/greeter.qml b/ui/greeter.qml
        Greetd.launch(root.session, [], true)
      }
  
-@@ -195,6 +228,16 @@
+@@ -196,6 +229,16 @@
      path: "/var/lib/omarchy/login/colors"
    }
  

@@ -158,7 +158,7 @@ index d01c9ab73..098a824be 100644
    // The layouts default/splash/greeter exported, which Hyprland switches
    // between on a click or Shift+Tab (Splash.qml).
    readonly property Layouts layouts: Layouts {
-@@ -43,14 +61,34 @@ ShellRoot {
+@@ -43,14 +61,35 @@ ShellRoot {
  
    readonly property var colors: theme.colors
  
@@ -183,6 +183,7 @@ index d01c9ab73..098a824be 100644
 +    const typed = password.take()
 +    if (step === "prompt") {
 +      phase = "progress"
++      fakeProgress.restart()
 +      Greetd.respond(typed)
 +      return
 +    }
@@ -196,7 +197,7 @@ index d01c9ab73..098a824be 100644
      phase = "progress"
      fakeProgress.restart()
      Greetd.createSession(user)
-@@ -67,28 +105,75 @@ ShellRoot {
+@@ -67,28 +106,75 @@ ShellRoot {
      command: ["hyprctl", "eval", "hl.config({ cursor = { invisible = false } })"]
    }
  
@@ -281,7 +282,7 @@ index d01c9ab73..098a824be 100644
      }
  
      function onReadyToLaunch() {
-@@ -110,6 +195,17 @@ ShellRoot {
+@@ -110,6 +196,17 @@ ShellRoot {
      path: "/var/lib/omarchy/login/colors"
    }
  

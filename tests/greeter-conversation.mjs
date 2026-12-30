@@ -115,8 +115,10 @@ assert.equal(s.step, 'prompt');
 assert.equal(s.prompt, 'Password:');
 assert.equal(s.echo, false);
 assert.equal(s.phase, 'password');
+assert.equal(s.fakeProgress.running, false);
 s.type('dummy-password');
 assert.equal(s.phase, 'progress');
+assert.equal(s.fakeProgress.running, true); // The bar moves after every answer.
 s.type('must-not-send'); // The field is closed while PAM works on the answer.
 assert.deepEqual(greetd.replies, ['dummy-password']);
 greetd.say('Open your Authenticator app, and enter the number 76.');
@@ -127,7 +129,9 @@ greetd.ask('New PIN: ');
 assert.equal(s.prompt, 'New PIN:');
 assert.equal(s.message, 'Set up a PIN');
 s.type('dummy-new-pin');
+assert.equal(s.fakeProgress.running, true);
 greetd.ask('Confirm PIN: ');
+assert.equal(s.fakeProgress.running, false);
 assert.equal(s.prompt, 'Confirm PIN:');
 s.type('dummy-new-pin');
 assert.deepEqual(greetd.replies, ['dummy-password', 'dummy-new-pin', 'dummy-new-pin']);
