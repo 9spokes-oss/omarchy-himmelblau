@@ -229,7 +229,7 @@ Item {
   }
 
   function resetAuthenticationState() {
-    if (pinRecovery) stopPinRecovery("cancelled")
+    if (pinRecovery && !pinRecovery.resultReceived) stopPinRecovery("cancelled")
     enteredPassword = ""
     pendingPassword = ""
     clearConversation()
@@ -376,7 +376,7 @@ Item {
   // then takes both away again if nothing else happens. The idle service
   // repeats the same request without sleeping, so the sleep has to be seen.
   function noteSleepRequested() {
-    enteredPassword = ""
+    eraseTyping()
     // A sign-in left at a prompt isn't there for whoever wakes the machine, nor
     // is a PIN change, which could still come to ask for the new PIN.
     if (awaitingResponse || pinRecovery) dropPasswordAttempt()
@@ -437,14 +437,19 @@ Item {
     armFingerprintRetry(FingerprintModel.MATCH_RETRY_MS)
   }
 
+  // Nobody may be there any more: what they typed but didn't send must not
+  // unlock for whoever presses Enter next. Someone who only paused is told, as
+  // the rest of a PIN alone would count as a wrong one.
+  function eraseTyping() {
+    if (enteredPassword === "") return
+    enteredPassword = ""
+    typingErased = awaitingResponse
+    conversationMessage = joinMessages(conversationMessage, "Cleared when the display turned off. Type it again from the start.")
+  }
+
   function runBlank() {
     pauseFingerprint()
-    // Nobody may be there any more: what they typed but didn't send must not
-    // unlock for whoever presses Enter next.
-    if (enteredPassword !== "") {
-      typingErased = awaitingResponse
-      enteredPassword = ""
-    }
+    eraseTyping()
     // Whoever comes back may type a password before the prompt is lit again.
     responseVisible = false
     if (!blankProcess.running) blankProcess.running = true
@@ -717,10 +722,11 @@ Item {
   function finishPinRecovery(context, attempt, exitCode) {
     if (context !== pinRecovery) return
     pinRecoveryStopTimer.stop()
-    // A stopped one cleared the field then; since, a new lock may have reused it.
-    if (currentPinRecovery(context, attempt)) {
-      enteredPassword = ""
+    if (currentPinRecovery(context, attempt))
       lastRecoveryResult = exitCode === 0 && context.reportedSuccess ? "success" : "failed"
+    // A stopped one cleared the field then; since, a new lock may have reused it.
+    if (currentPinRecovery(context, attempt) && !context.unlockedSince) {
+      enteredPassword = ""
       // After why it failed, if PAM said. Himmelblau says it as ordinary text.
       var reason = conversationErrors || conversationMessage
       clearConversation()

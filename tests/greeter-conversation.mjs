@@ -472,6 +472,10 @@ assert.equal(k.latest('Code:', 'a\nthis one takes two rows\nkey', 4, 20), 'Code:
 assert.equal(k.latest('Code:', 'a\nb', 1, 20), 'b');
 assert.equal(k.latest('Setup key: 1\nCode:', 'a\nb', 2, 20), 'Code:\nb');
 assert.equal(k.latest('Setup key: 1\nCode:', '', 1, 20), 'Setup key: 1\nCode:');
+// A word that doesn't fit goes to the next row whole: 38 characters in three rows of 20.
+assert.equal(k.latest('Approve for ContosoInternational using', 'Number: 76', 3, 20), 'Number: 76');
+assert.equal(k.latest('Approve for ContosoInternational using', 'Number: 76', 4, 20), 'Approve for ContosoInternational using\nNumber: 76');
+assert.equal(k.latest('x'.repeat(41), 'Number: 76', 3, 20), 'Number: 76'); // Too long for any row.
 assert.equal(k.latest('', '', 5, 20), '');
 
 console.log('PASS: login screen conversations: typed UPN, PAM prompts and messages, expiry, cancel and retry, last user, held Enter');

@@ -26,7 +26,7 @@ const FUNCTIONS = [
   'finishPinRecovery', 'currentlyLocked', 'resetAuthenticationState', 'finishUnlock', 'promptStateChanged',
   'authenticationStateChanged', 'idlePromptTriggered', 'heldTriggered', 'passwordPamService',
   'passwordCompleted', 'passwordError', 'showConversationMessage', 'joinMessages', 'dropPasswordAttempt',
-  'noteSleepRequested', 'runBlank',
+  'noteSleepRequested', 'eraseTyping', 'runBlank',
 ];
 
 function stoppedTimer() {
@@ -491,17 +491,24 @@ for (const leave of ['runBlank', 'noteSleepRequested']) {
   s.enteredPassword = 'dummy-pin';
   s[leave]();
   assert.equal(s.enteredPassword, '');
+  // Whoever goes on typing the rest of it is told, until they send something.
+  assert.equal(s.conversationMessage, 'Cleared when the display turned off. Type it again from the start.');
   s.submitPassword(s.enteredPassword);
   assert.equal(s.passwordPam.starts, 0);
 }
 // The Enter meant for the erased text isn't an empty answer; the prompt still takes one.
 s = harness();
+s.runBlank();
+assert.equal(s.conversationMessage, ''); // Nothing typed, nothing to say.
 s.submitPassword('dummy-pin');
 s.passwordPam.ask('PIN: ');
+s.passwordPam.say('Number: 76');
+s.heldMessage.running && s.heldMessage.triggered();
 s.passwordPam.ask('Code: ', true);
 s.enteredPassword = '4242';
 s.runBlank();
 s.runBlank(); // Blanking again changes nothing.
+assert.equal(s.conversationMessage, 'Number: 76\nCleared when the display turned off. Type it again from the start.');
 assert.equal(s.enteredPassword, '');
 assert.equal(s.awaitingResponse, true);
 s.submitPassword('');
@@ -571,6 +578,26 @@ for (const end of ['noteSleepRequested', 'cancelPasswordAttempt']) {
   assert.match(s.conversationMessage, /PIN updated/);
   assert.equal(s.recoveryBackoffMs, 0);
   assert.equal(s.pinRecoveryStopTimer.running, false);
+}
+// Nor can an unlock (a fingerprint); its message and clean-up stay out of the next lock.
+for (const [success, result] of [[true, 'success'], [false, 'failed']]) {
+  s = harness();
+  s.beginPinRecovery();
+  recovery = s.pinRecovery;
+  recovery.running = true;
+  recovery.line({ type: 'result', success });
+  s.finishUnlock();
+  s.lockRequested = true;
+  s.resetAuthenticationState();
+  s.enteredPassword = 'new-attempt';
+  recovery.exit(success ? 0 : 1);
+  assert.equal(s.lastRecoveryResult, result);
+  assert.equal(s.enteredPassword, 'new-attempt');
+  assert.equal(s.conversationMessage, '');
+  assert.equal(s.recoveryBackoffMs, 0);
+  assert.equal(s.pinRecovery, null);
+  s.submitPassword('dummy-pin');
+  assert.equal(s.passwordPam.starts, 1);
 }
 s = harness();
 s.beginPinRecovery();
@@ -885,6 +912,10 @@ assert.equal(k.latestLines('Code:', 'a\nthis one takes two rows\nkey', 4, 20), '
 assert.equal(k.latestLines('Code:', 'a\nb', 1, 20), 'b');
 assert.equal(k.latestLines('Setup key: 1\nCode:', 'a\nb', 2, 20), 'Code:\nb');
 assert.equal(k.latestLines('Setup key: 1\nCode:', '', 1, 20), 'Setup key: 1\nCode:');
+// A word that doesn't fit goes to the next row whole: 38 characters in three rows of 20.
+assert.equal(k.latestLines('Approve for ContosoInternational using', 'Number: 76', 3, 20), 'Number: 76');
+assert.equal(k.latestLines('Approve for ContosoInternational using', 'Number: 76', 4, 20), 'Approve for ContosoInternational using\nNumber: 76');
+assert.equal(k.latestLines('x'.repeat(41), 'Number: 76', 3, 20), 'Number: 76'); // Too long for any row.
 
 // Contracts with the companion, with PamContext and with the PAM text rendering.
 assert.match(service, /path: "\/etc\/pam.d\/omarchy-himmelblau-lock-password"/);

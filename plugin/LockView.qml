@@ -92,10 +92,18 @@ Item {
   }
 
   // The prompt and as many of the message's last lines as fit in `rows`, with
-  // about `columns` characters to a row before a line wraps. Short of room, the
+  // about `columns` characters to a row, whole words. Short of room, the
   // prompt gives way to the message's last line (a number to match).
   function latestLines(prompt, message, rows, columns) {
-    var taken = line => Math.max(1, Math.ceil(line.length / columns))
+    var taken = line => {
+      let rows = 1, used = 0
+      for (let word of line.split(" ")) {
+        if (used > 0 && used + 1 + word.length > columns) { rows++; used = 0 }
+        used += (used > 0 ? 1 : 0) + word.length
+        while (used > columns) { rows++; used -= columns }
+      }
+      return rows
+    }
     var asked = prompt === "" ? [] : prompt.split("\n")
     var lines = message === "" ? [] : message.split("\n")
     var needed = () => asked.concat(lines.slice(-1)).reduce((sum, line) => sum + taken(line), 0)
