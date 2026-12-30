@@ -25,8 +25,8 @@ COPIED = ('greeter', 'greeter.lua', 'ui/greeter.qml', 'ui/Splash.qml')
 PATCHES = ('login-screen.patch', 'login-last-user.patch')
 PATCHED = {  # What the patches must produce, before the companion's own path changes.
     'greeter': '0b43c0b43ab021070cefa62574e3cff43a0fd182adcc0f7951ecc50cac7df676',
-    'ui/greeter.qml': 'cf43eb301cd5cfc404a0bd742da1a49dd5be5d10734f6e7863dc354f12a45393',
-    'ui/Splash.qml': '74e1e147495c9da2053380de446b0138c6c9562206e3577792d33d45dd237908',
+    'ui/greeter.qml': '34cf6c0cb8eedbd77c5aae094327e0c63d663bf2515ad5fc53ac3a588eac4a2c',
+    'ui/Splash.qml': '5c803fb076913198fa25341a3c4d1881db1dbadc49e9955579eeb5a339540e69',
 }
 GATE = f'''# omarchy-himmelblau's login screen until Omarchy's carries PAM's whole conversation:
 # Omarchy 4.6's greeter with the conversation patch. When Omarchy's own login screen
