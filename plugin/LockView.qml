@@ -52,6 +52,9 @@ Item {
     : 1
   readonly property bool answering: !authenticatingPassword || awaitingResponse
   readonly property bool masked: !(awaitingResponse && responseVisible)
+  // A prompt the field can't fit shows whole under it.
+  readonly property bool promptCut: awaitingResponse && (promptMetrics.advanceWidth > passwordInput.width || promptLine !== promptMessage)
+  readonly property string promptLine: promptMessage.split("\n").pop()
   readonly property bool showPasswordCursor: inputEnabled && answering && failureMessage.length === 0
   readonly property bool errorState: failureMessage.length > 0
   readonly property var inputBorderSpec: errorState
@@ -60,6 +63,10 @@ Item {
 
   // A video wallpaper shows its still poster: nothing plays behind the lock.
   readonly property bool video: Util.isVideoPath(root.backgroundPath)
+
+  // What the lock shows under PAM's messages, which they leave room for.
+  readonly property real belowMessages: (lockAction.visible ? 18 + lockAction.height : 0)
+    + (lockWarning.visible ? 48 + lockWarning.height : 0)
 
   signal submitPassword(string password)
   signal cancelRequested()
@@ -82,6 +89,31 @@ Item {
   // typing a password; only holding Backspace/Delete to clear stays useful.
   function dropsAutoRepeat(key) {
     return key !== Qt.Key_Backspace && key !== Qt.Key_Delete
+  }
+
+  // The prompt and as many of the message's last lines as fit in `rows`, with
+  // about `columns` characters to a row before a line wraps.
+  function latestLines(prompt, message, rows, columns) {
+    var taken = line => Math.max(1, Math.ceil(line.length / columns))
+    var asked = prompt === "" ? [] : prompt.split("\n")
+    var lines = message === "" ? [] : message.split("\n")
+    var left = asked.reduce((sum, line) => sum - taken(line), rows)
+    var first = lines.length
+    while (first > 0 && (left -= taken(lines[first - 1])) >= 0) first--
+    return asked.concat(lines.slice(Math.min(first, lines.length - 1))).join("\n")
+  }
+
+  // Qt sends a text field its key repeats as fresh presses, each right after a
+  // release of its own. Enter is told apart by that, so holding it answers one
+  // prompt and not the next one too.
+  property double enterReleasedAtMs: 0
+
+  function isEnter(key) {
+    return key === Qt.Key_Return || key === Qt.Key_Enter
+  }
+
+  function enterHeld(key, atMs) {
+    return isEnter(key) && atMs - enterReleasedAtMs < 10
   }
 
   function syncPasswordText() {
@@ -133,6 +165,13 @@ Item {
     font.pixelSize: root.passwordDotFontSize
     font.letterSpacing: root.passwordDotLetterSpacing
     text: "●".repeat(passwordInput.text.length)
+  }
+
+  TextMetrics {
+    id: promptMetrics
+    font.family: Style.font.family
+    font.pixelSize: root.fieldFontSize
+    text: root.promptLine
   }
 
   Rectangle {
@@ -247,9 +286,18 @@ Item {
           if (submitted.length > 0 || root.awaitingResponse) root.submitPassword(submitted)
         }
 
+        Keys.onReleased: function(event) {
+          if (root.isEnter(event.key)) root.enterReleasedAtMs = Date.now()
+        }
         Keys.onPressed: function(event) {
           root.wakeRequested()
-          if (event.isAutoRepeat && root.dropsAutoRepeat(event.key)) {
+          if (root.enterHeld(event.key, Date.now()) || (event.isAutoRepeat && root.dropsAutoRepeat(event.key))) {
+            event.accepted = true
+            return
+          }
+          // Undo could bring back a secret erased at one prompt in the clear
+          // at the next.
+          if (event.matches(StandardKey.Undo) || event.matches(StandardKey.Redo)) {
             event.accepted = true
             return
           }
@@ -270,7 +318,7 @@ Item {
       Text {
         textFormat: Text.PlainText
         anchors.fill: passwordInput
-        text: root.awaitingResponse ? root.promptMessage : (root.authenticatingPassword ? Commons.I18n.t("lock.checking") : (root.failureMessage.length > 0 ? root.failureMessage : root.placeholderText))
+        text: root.awaitingResponse ? root.promptLine : (root.authenticatingPassword ? Commons.I18n.t("lock.checking") : (root.failureMessage.length > 0 ? root.failureMessage : root.placeholderText))
         visible: passwordInput.text.length === 0
         color: root.awaitingResponse ? Commons.Color.lock.placeholder : (root.authenticatingPassword ? Commons.Color.lock.text : (root.failureMessage.length > 0 ? Commons.Color.lock.textError : Commons.Color.lock.placeholder))
         font.family: Style.font.family
@@ -331,20 +379,23 @@ Item {
       anchors.top: fingerprintUnavailableNotice.visible ? fingerprintUnavailableNotice.bottom : inputField.bottom
       anchors.topMargin: 18
       anchors.horizontalCenter: inputField.horizontalCenter
-      width: Math.min(implicitWidth, parent.width - 80, root.fieldWidth * 2)
-      visible: root.conversationMessage.length > 0
-      text: root.conversationMessage
+      width: Math.min(parent.width - 80, root.fieldWidth * 2)
+      visible: text.length > 0
+      // The prompt, then as many of the latest lines as fit under it.
+      readonly property int room: Math.max(1, Math.floor((parent.height - y - 20 - root.belowMessages) / (font.pixelSize * 1.4)))
+      text: root.latestLines(root.promptCut ? root.promptMessage : "", root.conversationMessage, room, width / (font.pixelSize * 0.62))
       color: root.conversationError ? Commons.Color.lock.textError : Commons.Color.lock.text
       font.family: Style.font.family
       font.pixelSize: Style.font.heading
       wrapMode: Text.Wrap
-      maximumLineCount: 6
+      maximumLineCount: room
       elide: Text.ElideRight
       horizontalAlignment: Text.AlignHCenter
     }
 
     // The work account's PIN reset, or how to stop what is running.
     Text {
+      id: lockAction
       objectName: "lockAction"
       textFormat: Text.PlainText
       anchors.top: conversationMessage.visible ? conversationMessage.bottom
@@ -363,6 +414,7 @@ Item {
     }
 
     Text {
+      id: lockWarning
       objectName: "lockWarning"
       anchors.bottom: parent.bottom
       anchors.bottomMargin: 48

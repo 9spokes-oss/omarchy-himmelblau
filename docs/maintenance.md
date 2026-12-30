@@ -77,9 +77,9 @@ What 4.6 changed and what carried over:
   prompt. So `setup` doesn't touch it: a drop-in starts greetd with the companion's
   own configuration (no `[initial_session]`) and its copy of the login screen, made
   from v4.6.0 (`6b6da2112e2a08afdd92313d41f02ba011beeaa1`) plus Omarchy's
-  `pam-conversation` branch (`login/generate.py`, `assets/login-screen.patch`). The
-  patch adds one change to the branch: an error PAM shows also expires the password
-  typed beforehand, as a held message does. `assets/login-last-user.patch`, the
+  login screen changes (`login/generate.py`, `assets/login-screen.patch`; its commit
+  `f1571f2e2`, with what that adds to `Password.qml` kept in `Splash.qml`, so that
+  `Password.qml` stays a link to Omarchy's). `assets/login-last-user.patch`, the
   companion's own, then prefills the account the last successful sign-in used.
 - **nsswitch.** Reinstalling `omarchy-settings` copies Omarchy's own
   `/etc/nsswitch.conf` over Himmelblau's entries. The `restore-nss` pacman hook puts
@@ -87,9 +87,9 @@ What 4.6 changed and what carried over:
   are still missing.
 - **The lock clone** is regenerated from v4.6.0's `shell/plugins/lock`
   (`1b37ae97a9c2f52ed8ad156182f6b6505175d10e`, the same tree as the tag): Omarchy's
-  `pam-conversation` change first (its commit `86340095b`), then the clone's own
-  features, among them the same error expiry as the login screen's. The companion checks only that Omarchy's installed lock files are
-  v4.6.0's.
+  `pam-conversation` change first (its commit `b93a3b680`, without its placement for
+  themes that move the field), then the clone's own features. The companion checks only
+  that Omarchy's installed lock files are v4.6.0's.
 - **OpenSSL.** 4.6 ships OpenSSL 4.1. A Himmelblau package linked against OpenSSL 3
   loads only with Arch's `openssl-3` compatibility package, which the lab had.
 

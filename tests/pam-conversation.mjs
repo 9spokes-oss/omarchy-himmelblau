@@ -25,7 +25,8 @@ const FUNCTIONS = [
   'currentPinRecovery', 'handlePinRecoveryLine', 'stopPinRecovery', 'escalatePinRecoveryStop',
   'finishPinRecovery', 'currentlyLocked', 'resetAuthenticationState', 'finishUnlock', 'promptStateChanged',
   'authenticationStateChanged', 'idlePromptTriggered', 'heldTriggered', 'passwordPamService',
-  'passwordCompleted', 'passwordError',
+  'passwordCompleted', 'passwordError', 'showConversationMessage', 'joinMessages', 'dropPasswordAttempt',
+  'noteSleepRequested', 'runBlank',
 ];
 
 function stoppedTimer() {
@@ -46,6 +47,11 @@ function harness() {
     responseVisible: false,
     conversationMessage: '',
     conversationError: false,
+    conversationErrors: '',
+    recoveryPromptVisible: false,
+    fingerprintPaused: false,
+    pauseFingerprint() {},
+    blankProcess: { running: false },
     pinRecovery: null,
     recoveringPIN: false,
     recoveryAttempt: 0,
@@ -77,8 +83,9 @@ function harness() {
   }
   state.heldMessage = {
     running: false,
+    starts: 0,
     message: '',
-    restart() { this.running = true; },
+    restart() { this.running = true; this.starts++; },
     stop() { this.running = false; },
     triggered() { this.running = false; state.heldTriggered(); },
   };
@@ -175,8 +182,9 @@ assert.deepEqual(pam.replies, []);
 assert.equal(s.awaitingResponse, true);
 assert.equal(s.promptMessage, 'New PIN:');
 assert.equal(s.responseVisible, false);
-assert.equal(s.conversationMessage, 'Set up a PIN');
+assert.equal(s.conversationMessage, 'Open your Authenticator app, and enter the number 76.\nSet up a PIN');
 s.submitPassword('dummy-new-pin');
+assert.equal(s.conversationMessage, ''); // An answer clears what led up to it.
 s.submitPassword('must-not-replay'); // Quickshell keeps responseRequired until PAM moves on.
 assert.deepEqual(pam.replies, ['dummy-new-pin']);
 pam.ask('Confirm PIN: ');
@@ -242,6 +250,105 @@ pam.say('Approve the sign-in on your phone.');
 pam.complete(1);
 assert.equal(s.conversationMessage, '');
 assert.equal(s.failedAttempts, 1);
+
+// What PAM says in a row shows together: Himmelblau warns that another wrong PIN will
+// reset it, in ordinary text, just before it asks again. Said twice running, it shows once.
+s = harness();
+pam = s.passwordPam;
+s.submitPassword('dummy-pin');
+pam.ask('PIN: ');
+pam.say('Failed to authenticate with Hello PIN. One more failed attempt will reset your Linux Hello PIN.\n');
+pam.say('Use the Linux Hello PIN for this device.');
+pam.say('Use the Linux Hello PIN for this device.');
+pam.ask('PIN: ');
+assert.equal(s.conversationMessage, 'Failed to authenticate with Hello PIN. One more failed attempt will reset your Linux Hello PIN.\nUse the Linux Hello PIN for this device.');
+assert.equal(s.conversationError, false);
+// An error replaces what PAM said on the way, and more text goes under it.
+pam.say('Incorrect PIN.', true);
+pam.say('It is blocked.', true);
+assert.equal(s.conversationMessage, 'Incorrect PIN.\nIt is blocked.');
+assert.equal(s.conversationError, true);
+pam.say('Use the Linux Hello PIN for this device.');
+pam.ask('PIN: ');
+assert.equal(s.conversationMessage, 'Incorrect PIN.\nIt is blocked.\nUse the Linux Hello PIN for this device.');
+// A failure keeps only what PAM said was wrong since the last answer.
+s.submitPassword('dummy-pin');
+assert.equal(s.conversationMessage, '');
+pam.say('Incorrect PIN.', true);
+pam.say('Asking the server.');
+pam.complete(1);
+assert.equal(s.conversationMessage, 'Incorrect PIN.');
+assert.equal(s.conversationError, true);
+s.submitPassword('dummy-pin');
+assert.equal(s.conversationMessage, '');
+pam.complete(1);
+assert.equal(s.conversationMessage, '');
+assert.equal(s.conversationError, false);
+
+// Messages held back together show together, a quarter of a second after the first:
+// each new one must not keep the typed password waiting longer.
+s = harness();
+pam = s.passwordPam;
+s.submitPassword('dummy-password');
+pam.say('Open your Authenticator app.');
+pam.say('Number: 76');
+assert.equal(s.heldMessage.starts, 1);
+s.heldMessage.triggered();
+assert.equal(s.conversationMessage, 'Open your Authenticator app.\nNumber: 76');
+assert.equal(s.pendingPassword, '');
+
+// However a sign-in ends, what PAM said on the way doesn't stay for the next person.
+for (const end of [
+  () => s.cancelPasswordAttempt(),
+  () => s.idlePromptTriggered(),
+  () => s.noteSleepRequested(),
+  () => s.finishUnlock(),
+  () => pam.complete(1),
+]) {
+  s = harness();
+  pam = s.passwordPam;
+  s.submitPassword('dummy-password');
+  pam.ask('Password: ');
+  pam.say('Your setup key is ABCD.');
+  pam.ask('One-time code: ', true);
+  s.enteredPassword = 'half-typed';
+  end();
+  assert.equal(s.authenticatingPassword, false);
+  assert.equal(s.awaitingResponse, false);
+  assert.equal(s.promptMessage, '');
+  assert.equal(s.conversationMessage, '');
+  assert.equal(s.enteredPassword, '');
+}
+
+// Suspending drops a sign-in left at a prompt, whether or not the display is off, and
+// counts no failure. One that waits on PAM goes on.
+for (const paused of [false, true]) {
+  s = harness();
+  pam = s.passwordPam;
+  s.fingerprintPaused = paused;
+  s.submitPassword('dummy-password');
+  pam.ask('Password: ');
+  s.noteSleepRequested();
+  assert.equal(pam.active, true);
+  pam.ask('New PIN: ');
+  s.noteSleepRequested();
+  assert.equal(pam.active, false);
+  assert.equal(s.failedAttempts, 0);
+  assert.equal(s.unlocks, 0);
+}
+
+// Once the display blanks, a visible prompt is typed hidden: whoever comes back may
+// type a password before it lights up.
+s = harness();
+pam = s.passwordPam;
+s.submitPassword('dummy-password');
+pam.ask('One-time code: ', true);
+assert.equal(s.responseVisible, true);
+s.runBlank();
+assert.equal(s.responseVisible, false);
+assert.equal(s.awaitingResponse, true);
+s.submitPassword('424242');
+assert.deepEqual(pam.replies, ['424242']);
 
 // Escape while PAM works drops the attempt: no failure, no message, and a late
 // success from the aborted attempt never unlocks.
@@ -323,6 +430,60 @@ s.passwordPam.ask('PIN: ');
 s.passwordPam.complete(0);
 assert.equal(s.unlocks, 1);
 
+// A PIN change keeps what PAM says readable too: together, until the next answer, and
+// why it failed stays with the failure.
+s = harness();
+s.beginPinRecovery();
+recovery = s.pinRecovery;
+recovery.running = true;
+recovery.line({ type: 'error', text: 'That PIN is too simple.' });
+recovery.line({ type: 'info', text: 'Use at least six digits.' });
+recovery.line({ type: 'prompt', visible: false, text: 'New PIN:' });
+assert.equal(s.conversationMessage, 'That PIN is too simple.\nUse at least six digits.');
+s.submitPassword('dummy-new');
+assert.equal(s.conversationMessage, '');
+recovery.line({ type: 'error', text: 'The server refused it.' });
+recovery.line({ type: 'info', text: 'Stopping.' });
+recovery.line({ type: 'result', success: false });
+recovery.exit(1);
+assert.equal(s.conversationMessage, 'The server refused it.\nPIN change failed; sign in to check or retry recovery.');
+assert.equal(s.conversationError, true);
+// None of it comes back with the next sign-in's failure.
+s.submitPassword('dummy-pin');
+s.passwordPam.complete(1);
+assert.equal(s.conversationMessage, '');
+
+// Suspending stops a PIN change, at a prompt or before it: whoever wakes the machine
+// must not be asked for the new PIN.
+for (const line of [{ type: 'prompt', visible: false, text: 'New PIN:' }, { type: 'info', text: 'Number: 42' }]) {
+  s = harness();
+  s.beginPinRecovery();
+  recovery = s.pinRecovery;
+  recovery.running = true;
+  recovery.line(line);
+  s.enteredPassword = 'half-typed';
+  s.noteSleepRequested();
+  assert.equal(s.lastRecoveryResult, 'cancelled');
+  assert.equal(recovery.stdinEnabled, false);
+  assert.equal(s.awaitingResponse, false);
+  assert.equal(s.enteredPassword, '');
+  recovery.line({ type: 'prompt', visible: false, text: 'New PIN:' });
+  assert.equal(s.awaitingResponse, false);
+  s.submitPassword('dummy-new');
+  assert.deepEqual(recovery.writes, []);
+}
+
+// Enter alone answers a visible prompt, also once a blank has hidden the typing.
+s = harness();
+s.beginPinRecovery();
+recovery = s.pinRecovery;
+recovery.running = true;
+recovery.line({ type: 'prompt', visible: true, text: 'Press Enter to continue' });
+s.runBlank();
+assert.equal(s.responseVisible, false);
+s.submitPassword('');
+assert.deepEqual(recovery.writes, ['response \n']);
+
 // Cancel closes the helper's stdin, then SIGTERM, then SIGKILL; the process is kept
 // until it exits, so no password attempt or second reset can overlap it.
 s = harness();
@@ -398,7 +559,7 @@ s = harness();
 s.beginPinRecovery();
 recovery = s.pinRecovery;
 for (let i = 0; i < 256; i++) recovery.line({ type: 'info', text: `step ${i}` });
-assert.equal(s.conversationMessage, 'step 255');
+assert.equal(s.conversationMessage, Array.from({ length: 60 }, (_, i) => `step ${196 + i}`).join('\n')); // The last 60 lines.
 recovery.line({ type: 'result', success: true });
 recovery.exit(0);
 assert.equal(s.lastRecoveryResult, 'success');
@@ -583,6 +744,60 @@ lock.checkLockSetup();
 assert.equal(lock.lockWarning, '');
 assert.equal(lock.lockPreflightTimeout.running, false);
 
+// The field's keys (LockView.qml). Qt sends a held key as a release and a fresh press at
+// once, over and over: a held Enter submits once, and the next one submits again.
+const Qt = { Key_Return: 1, Key_Enter: 2, Key_Backspace: 3, Key_Delete: 4, Key_R: 5, Key_U: 6, Key_Escape: 7, Key_A: 8, Key_Z: 9, ControlModifier: 1 };
+function keys() {
+  const state = {
+    Qt,
+    StandardKey: { Undo: 'undo', Redo: 'redo' },
+    now: 1000,
+    enterReleasedAtMs: 0,
+    authenticatingPassword: true,
+    accepts: 0,
+    recoveries: 0,
+    passwordInput: { text: '' },
+    wakeRequested() {},
+    passwordTextEdited() {},
+    recoveryRequested() { state.recoveries++; },
+    cancelRequested() {},
+  };
+  state.root = state;
+  state.Date = { now() { return state.now; } };
+  loadFunctions(view.replace('Keys.onPressed: function(event) {', 'function pressed(event) {')
+    .replace('Keys.onReleased: function(event) {', 'function released(event) {'),
+  ['dropsAutoRepeat', 'isEnter', 'enterHeld', 'latestLines', 'pressed', 'released'], state);
+  // Whether the key reaches the field, where Enter submits.
+  state.press = (key, { isAutoRepeat = false, modifiers = 0, shortcut = '' } = {}) => {
+    const event = { key, modifiers, isAutoRepeat, accepted: false, matches: (name) => name === shortcut };
+    state.pressed(event);
+    return !event.accepted;
+  };
+  return state;
+}
+let k = keys();
+assert.equal(k.press(Qt.Key_Return), true);
+for (let i = 0; i < 30; i++) {
+  k.now += 40;
+  k.released({ key: Qt.Key_Return });
+  assert.equal(k.press(Qt.Key_Return), false);
+}
+assert.equal(k.press(Qt.Key_Return, { isAutoRepeat: true }), false);
+k.released({ key: Qt.Key_Return });
+k.now += 60;
+assert.equal(k.press(Qt.Key_Return), true);
+k.released({ key: Qt.Key_Return });
+assert.equal(k.press(Qt.Key_A), true); // Only Enter is told apart by its release.
+// Undo could bring back a secret erased at one prompt in the clear at the next.
+assert.equal(k.press(Qt.Key_Z, { modifiers: 1, shortcut: 'undo' }), false);
+assert.equal(k.press(Qt.Key_Z, { modifiers: 1, shortcut: 'redo' }), false);
+assert.equal(k.press(Qt.Key_R, { modifiers: 1 }), false);
+assert.equal(k.recoveries, 1);
+// Under the field: a prompt that doesn't fit in it, then the latest lines there is room for.
+assert.equal(k.latestLines('', 'Number: 76\nWaiting', 2, 20), 'Number: 76\nWaiting');
+assert.equal(k.latestLines('Code:', 'a\nthis one takes two rows\nkey', 4, 20), 'Code:\nthis one takes two rows\nkey');
+assert.equal(k.latestLines('Code:', 'a\nb', 1, 20), 'Code:\nb');
+
 // Contracts with the companion, with PamContext and with the PAM text rendering.
 assert.match(service, /path: "\/etc\/pam.d\/omarchy-himmelblau-lock-password"/);
 assert.match(service, /path: "\/etc\/pam.d\/omarchy-lock-password"/);
@@ -597,4 +812,4 @@ assert.ok(view.includes('echoMode: root.masked ? TextInput.Password : TextInput.
 assert.ok(view.includes('event.key === Qt.Key_R'));
 assert.ok(view.includes('readOnly: !root.answering'));
 
-console.log('PASS: lock PAM conversations, PIN change, cancel/stop, backoff, lock refusal and setup check');
+console.log('PASS: lock PAM conversations, PIN change, cancel/stop, backoff, suspend, held Enter, lock refusal and setup check');

@@ -21,10 +21,10 @@ ORIGINAL = {
     'poster.sh': '4941c8ae143a0ed0b226a6c54e1f94cbdd5937907cc01d0d0866c0cf34d916df',
     'lock-manifest.json': '58af8610a79045dfc09b541a5c2fdfd2e8886624549a49114ba424b4833cc546',
 }
-# After Omarchy's pam-conversation change (its commit 86340095b, moved to v4.6.2).
+# After Omarchy's pam-conversation change (its commit b93a3b680, moved to v4.6.2).
 CONVERSATION = {
-    'Service.qml': 'ca9b40846f4ae0daf109806b17496bf09a4ed707e6d3800d362113d97b9d4e5a',
-    'LockView.qml': '7f6401d1dbbe85d2d5ecdd87cf7dc9e55516d709ea43c032baeb930801271f0d',
+    'Service.qml': '99015cb150621710a496efd5c2c055aee86ec4beff7c0246fb14438aff187b18',
+    'LockView.qml': 'b564a042c8bf54295590ac345aae363a89c43d6a713a0406c7867084fafe2853',
 }
 PATCH_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
 

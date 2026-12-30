@@ -1,8 +1,6 @@
-diff --git a/LockView.qml b/LockView.qml
-index 397d620ea..36ce3f4b3 100644
 --- a/LockView.qml
 +++ b/LockView.qml
-@@ -15,6 +15,14 @@ Item {
+@@ -15,6 +15,14 @@
    property bool fingerprintConfigured: false
    property bool fingerprintUnavailable: false
    property bool authenticatingPassword: false
@@ -17,18 +15,21 @@ index 397d620ea..36ce3f4b3 100644
    property string failureMessage: ""
    property int failedAttempts: 0
    property bool inputEnabled: true
-@@ -38,7 +46,9 @@ Item {
+@@ -38,7 +46,12 @@
    readonly property real passwordDotScale: dotMetrics.advanceWidth > 0
      ? Math.min(1, (passwordInput.width - 4) / dotMetrics.advanceWidth)
      : 1
 -  readonly property bool showPasswordCursor: inputEnabled && !authenticatingPassword && failureMessage.length === 0
 +  readonly property bool answering: !authenticatingPassword || awaitingResponse
 +  readonly property bool masked: !(awaitingResponse && responseVisible)
++  // A prompt the field can't fit shows whole under it.
++  readonly property bool promptCut: awaitingResponse && (promptMetrics.advanceWidth > passwordInput.width || promptLine !== promptMessage)
++  readonly property string promptLine: promptMessage.split("\n").pop()
 +  readonly property bool showPasswordCursor: inputEnabled && answering && failureMessage.length === 0
    readonly property bool errorState: failureMessage.length > 0
    readonly property var inputBorderSpec: errorState
      ? Border.surfaceSpec("lock", "border-error", Commons.Color.lock.borderError, root.outlineThickness, "border-alpha")
-@@ -48,6 +58,7 @@ Item {
+@@ -48,6 +61,7 @@
    readonly property bool video: Util.isVideoPath(root.backgroundPath)
  
    signal submitPassword(string password)
@@ -36,7 +37,39 @@ index 397d620ea..36ce3f4b3 100644
    signal passwordTextEdited(string password)
    signal clearFailureRequested()
    signal wakeRequested()
-@@ -75,8 +86,8 @@ Item {
+@@ -68,6 +82,31 @@
+     return key !== Qt.Key_Backspace && key !== Qt.Key_Delete
+   }
+ 
++  // The prompt and as many of the message's last lines as fit in `rows`, with
++  // about `columns` characters to a row before a line wraps.
++  function latestLines(prompt, message, rows, columns) {
++    var taken = line => Math.max(1, Math.ceil(line.length / columns))
++    var asked = prompt === "" ? [] : prompt.split("\n")
++    var lines = message === "" ? [] : message.split("\n")
++    var left = asked.reduce((sum, line) => sum - taken(line), rows)
++    var first = lines.length
++    while (first > 0 && (left -= taken(lines[first - 1])) >= 0) first--
++    return asked.concat(lines.slice(Math.min(first, lines.length - 1))).join("\n")
++  }
++
++  // Qt sends a text field its key repeats as fresh presses, each right after a
++  // release of its own. Enter is told apart by that, so holding it answers one
++  // prompt and not the next one too.
++  property double enterReleasedAtMs: 0
++
++  function isEnter(key) {
++    return key === Qt.Key_Return || key === Qt.Key_Enter
++  }
++
++  function enterHeld(key, atMs) {
++    return isEnter(key) && atMs - enterReleasedAtMs < 10
++  }
++
+   function syncPasswordText() {
+     if (passwordInput.text === passwordText) return
+     syncingPasswordText = true
+@@ -75,8 +114,8 @@
      syncingPasswordText = false
    }
  
@@ -47,7 +80,7 @@ index 397d620ea..36ce3f4b3 100644
    function restorePasswordFocus() {
      if (inputEnabled && passwordInput.enabled && !passwordInput.activeFocus) forcePasswordFocus()
    }
-@@ -95,6 +106,9 @@ Item {
+@@ -95,6 +134,9 @@
    onInputEnabledChanged: {
      if (inputEnabled) Qt.callLater(forcePasswordFocus)
    }
@@ -57,7 +90,21 @@ index 397d620ea..36ce3f4b3 100644
  
    // A VT switch, which the NVIDIA driver forces around every suspend, takes the
    // keyboard away and Qt drops the field's focus with it. Nothing gives it back
-@@ -194,17 +208,17 @@ Item {
+@@ -116,6 +158,13 @@
+     text: "●".repeat(passwordInput.text.length)
+   }
+ 
++  TextMetrics {
++    id: promptMetrics
++    font.family: Style.font.family
++    font.pixelSize: root.fieldFontSize
++    text: root.promptLine
++  }
++
+   Rectangle {
+     anchors.fill: parent
+     color: Commons.Color.background
+@@ -194,17 +243,17 @@
          horizontalAlignment: TextInput.AlignHCenter
          activeFocusOnPress: true
          clip: true
@@ -80,7 +127,7 @@ index 397d620ea..36ce3f4b3 100644
          cursorVisible: activeFocus && root.showPasswordCursor && text.length > 0
          cursorDelegate: Rectangle {
            width: 2
-@@ -221,9 +235,11 @@ Item {
+@@ -221,18 +270,32 @@
          }
  
          onAccepted: {
@@ -92,12 +139,23 @@ index 397d620ea..36ce3f4b3 100644
 +          if (submitted.length > 0 || root.awaitingResponse) root.submitPassword(submitted)
          }
  
++        Keys.onReleased: function(event) {
++          if (root.isEnter(event.key)) root.enterReleasedAtMs = Date.now()
++        }
          Keys.onPressed: function(event) {
-@@ -232,7 +248,10 @@ Item {
+           root.wakeRequested()
+-          if (event.isAutoRepeat && root.dropsAutoRepeat(event.key)) {
++          if (root.enterHeld(event.key, Date.now()) || (event.isAutoRepeat && root.dropsAutoRepeat(event.key))) {
              event.accepted = true
              return
            }
 -          if (event.key === Qt.Key_Escape || (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U)) {
++          // Undo could bring back a secret erased at one prompt in the clear
++          // at the next.
++          if (event.matches(StandardKey.Undo) || event.matches(StandardKey.Redo)) {
++            event.accepted = true
++            return
++          }
 +          if (event.key === Qt.Key_Escape && root.authenticatingPassword && passwordInput.text.length === 0) {
 +            root.cancelRequested()
 +            event.accepted = true
@@ -105,19 +163,19 @@ index 397d620ea..36ce3f4b3 100644
              root.passwordTextEdited("")
              event.accepted = true
            }
-@@ -242,9 +261,9 @@ Item {
+@@ -242,9 +305,9 @@
        Text {
          textFormat: Text.PlainText
          anchors.fill: passwordInput
 -        text: root.authenticatingPassword ? Commons.I18n.t("lock.checking") : (root.failureMessage.length > 0 ? root.failureMessage : root.placeholderText)
-+        text: root.awaitingResponse ? root.promptMessage : (root.authenticatingPassword ? Commons.I18n.t("lock.checking") : (root.failureMessage.length > 0 ? root.failureMessage : root.placeholderText))
++        text: root.awaitingResponse ? root.promptLine : (root.authenticatingPassword ? Commons.I18n.t("lock.checking") : (root.failureMessage.length > 0 ? root.failureMessage : root.placeholderText))
          visible: passwordInput.text.length === 0
 -        color: root.authenticatingPassword ? Commons.Color.lock.text : (root.failureMessage.length > 0 ? Commons.Color.lock.textError : Commons.Color.lock.placeholder)
 +        color: root.awaitingResponse ? Commons.Color.lock.placeholder : (root.authenticatingPassword ? Commons.Color.lock.text : (root.failureMessage.length > 0 ? Commons.Color.lock.textError : Commons.Color.lock.placeholder))
          font.family: Style.font.family
          font.pixelSize: root.fieldFontSize
          font.italic: !root.authenticatingPassword && root.failureMessage.length > 0
-@@ -279,6 +298,7 @@ Item {
+@@ -279,6 +342,7 @@
      // is not intuitive that it signals a broken reader — so the words carry the
      // explanation and the icon only reinforces it.
      Text {
@@ -125,7 +183,7 @@ index 397d620ea..36ce3f4b3 100644
        objectName: "fingerprintUnavailableNotice"
        textFormat: Text.PlainText
        anchors.top: inputField.bottom
-@@ -292,5 +312,25 @@ Item {
+@@ -292,5 +356,27 @@
        font.italic: true
        horizontalAlignment: Text.AlignHCenter
      }
@@ -138,24 +196,24 @@ index 397d620ea..36ce3f4b3 100644
 +      anchors.top: fingerprintUnavailableNotice.visible ? fingerprintUnavailableNotice.bottom : inputField.bottom
 +      anchors.topMargin: 18
 +      anchors.horizontalCenter: inputField.horizontalCenter
-+      width: Math.min(implicitWidth, parent.width - 80, root.fieldWidth * 2)
-+      visible: root.conversationMessage.length > 0
-+      text: root.conversationMessage
++      width: Math.min(parent.width - 80, root.fieldWidth * 2)
++      visible: text.length > 0
++      // The prompt, then as many of the latest lines as fit under it.
++      readonly property int room: Math.max(1, Math.floor((parent.height - y - 20) / (font.pixelSize * 1.4)))
++      text: root.latestLines(root.promptCut ? root.promptMessage : "", root.conversationMessage, room, width / (font.pixelSize * 0.62))
 +      color: root.conversationError ? Commons.Color.lock.textError : Commons.Color.lock.text
 +      font.family: Style.font.family
 +      font.pixelSize: Style.font.heading
 +      wrapMode: Text.Wrap
-+      maximumLineCount: 6
++      maximumLineCount: room
 +      elide: Text.ElideRight
 +      horizontalAlignment: Text.AlignHCenter
 +    }
    }
  }
-diff --git a/Service.qml b/Service.qml
-index 0c08dfcef..0b2bef8f5 100644
 --- a/Service.qml
 +++ b/Service.qml
-@@ -49,6 +49,14 @@ Item {
+@@ -49,6 +49,16 @@
    property bool previewVisible: false
    property string enteredPassword: ""
    property string pendingPassword: ""
@@ -167,10 +225,12 @@ index 0c08dfcef..0b2bef8f5 100644
 +  property bool responseVisible: false
 +  property string conversationMessage: ""
 +  property bool conversationError: false
++  // The part of it that PAM said was wrong.
++  property string conversationErrors: ""
    property string failureMessage: ""
    property int failedAttempts: 0
    property string backgroundPath: ""
-@@ -201,6 +209,7 @@ Item {
+@@ -201,6 +211,7 @@
    function resetAuthenticationState() {
      enteredPassword = ""
      pendingPassword = ""
@@ -178,7 +238,23 @@ index 0c08dfcef..0b2bef8f5 100644
      failureMessage = ""
      failedAttempts = 0
      authenticatingPassword = false
-@@ -377,24 +386,103 @@ Item {
+@@ -313,6 +324,8 @@
+   // then takes both away again if nothing else happens. The idle service
+   // repeats the same request without sleeping, so the sleep has to be seen.
+   function noteSleepRequested() {
++    // A sign-in left at a prompt isn't there for whoever wakes the machine.
++    if (awaitingResponse) dropPasswordAttempt()
+     if (!lockRequested || !fingerprintPaused) return
+     // logind holds a suspend for its inhibitor delay, at most 15 seconds here.
+     fingerprintResumeTimer.ticksLeft = 20
+@@ -372,29 +385,129 @@
+ 
+   function runBlank() {
+     pauseFingerprint()
++    // Whoever comes back may type a password before the prompt is lit again.
++    responseVisible = false
+     if (!blankProcess.running) blankProcess.running = true
+   }
  
    function submitPassword(value) {
      var password = String(value || "")
@@ -220,8 +296,7 @@ index 0c08dfcef..0b2bef8f5 100644
 +    awaitingResponse = true
 +    runWake()
 +  }
- 
--    Qt.callLater(respondToPasswordPrompt)
++
 +  function handlePasswordMessage() {
 +    if (!authenticatingPassword || !passwordPam.active) return
 +    if (passwordPam.responseRequired) {
@@ -232,25 +307,41 @@ index 0c08dfcef..0b2bef8f5 100644
 +      // if no prompt follows at once, and then PAM has gone on to something
 +      // else, so the typed password answers nothing after it.
 +      if (pendingPassword.length > 0 && !passwordPam.messageIsError) {
-+        heldMessage.message = passwordPam.message
-+        heldMessage.restart()
++        heldMessage.message = heldMessage.running ? joinMessages(heldMessage.message, passwordPam.message) : passwordPam.message
++        if (!heldMessage.running) heldMessage.restart()
 +        return
 +      }
-+      conversationMessage = passwordPam.message
-+      conversationError = passwordPam.messageIsError
++      // An error shows at once, and expires the typed password just the same.
++      heldMessage.stop()
++      pendingPassword = ""
++      showConversationMessage(passwordPam.message, passwordPam.messageIsError)
 +      runWake()
 +    }
++  }
+ 
+-    Qt.callLater(respondToPasswordPrompt)
++  // PAM can say several things in a row (why it refused, then what to enter),
++  // so each goes under the last, one said twice running once. What it says is
++  // wrong replaces what it said along the way.
++  function showConversationMessage(text, error) {
++    if (error) conversationErrors = joinMessages(conversationErrors, text)
++    conversationMessage = error ? conversationErrors : joinMessages(conversationMessage, text)
++    conversationError = error
    }
  
 -  function respondToPasswordPrompt() {
 -    if (!authenticatingPassword || !passwordPam.active || !passwordPam.responseRequired) return
 -    passwordPam.respond(pendingPassword)
++  function joinMessages(before, text) {
++    text = text.replace(/^\n+|\s+$/g, "")
++    if (text === "" || ("\n" + before).endsWith("\n" + text)) return before
++    return (before === "" ? text : before + "\n" + text).split("\n").slice(-60).join("\n")
++  }
++
 +  function answerPrompt(response) {
 +    if (!awaitingResponse || !passwordPam.active || !passwordPam.responseRequired) return
 +    runWake()
-+    awaitingResponse = false
-+    promptMessage = ""
-+    responseVisible = false
++    clearConversation()
 +    passwordPam.respond(response)
 +  }
 +
@@ -260,8 +351,7 @@ index 0c08dfcef..0b2bef8f5 100644
 +    interval: 250
 +    onTriggered: {
 +      root.pendingPassword = ""
-+      root.conversationMessage = message
-+      root.conversationError = false
++      root.showConversationMessage(message, false)
 +      root.runWake()
 +    }
 +  }
@@ -273,21 +363,26 @@ index 0c08dfcef..0b2bef8f5 100644
 +    responseVisible = false
 +    conversationMessage = ""
 +    conversationError = false
++    conversationErrors = ""
 +  }
 +
 +  // Escape while PAM waits: drop the attempt without counting it as a failure.
 +  function cancelPasswordAttempt() {
 +    if (!authenticatingPassword) return
++    dropPasswordAttempt()
++    runWake()
++  }
++
++  function dropPasswordAttempt() {
 +    authenticatingPassword = false
 +    pendingPassword = ""
 +    enteredPassword = ""
 +    clearConversation()
 +    if (passwordPam.active) passwordPam.abort()
-+    runWake()
    }
  
    // onError and onCompleted can both fire; settle each password attempt once
-@@ -404,6 +492,12 @@ Item {
+@@ -404,6 +517,13 @@
  
      authenticatingPassword = false
      pendingPassword = ""
@@ -296,11 +391,12 @@ index 0c08dfcef..0b2bef8f5 100644
 +    awaitingResponse = false
 +    promptMessage = ""
 +    responseVisible = false
-+    if (!conversationError) conversationMessage = ""
++    conversationMessage = conversationErrors
++    conversationError = conversationErrors !== ""
      if (!lockRequested) return
  
      enteredPassword = ""
-@@ -543,6 +637,11 @@ Item {
+@@ -543,6 +663,11 @@
          fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
          fingerprintUnavailable: root.fingerprintUnavailable
          authenticatingPassword: root.authenticatingPassword
@@ -312,7 +408,7 @@ index 0c08dfcef..0b2bef8f5 100644
          failureMessage: root.failureMessage
          failedAttempts: root.failedAttempts
          inputEnabled: root.lockRequested
-@@ -550,6 +649,7 @@ Item {
+@@ -550,6 +675,7 @@
          passwordText: root.enteredPassword
          onPasswordTextEdited: function(password) { root.enteredPassword = password }
          onSubmitPassword: function(password) { root.submitPassword(password) }
@@ -320,7 +416,7 @@ index 0c08dfcef..0b2bef8f5 100644
          onClearFailureRequested: root.failureMessage = ""
          onWakeRequested: root.runWake()
        }
-@@ -601,8 +701,7 @@ Item {
+@@ -601,8 +727,7 @@
      config: "omarchy-lock-password"
      user: root.userName
  
@@ -330,7 +426,7 @@ index 0c08dfcef..0b2bef8f5 100644
  
      onCompleted: function(result) {
        if (!root.authenticatingPassword) return
-@@ -614,6 +713,7 @@ Item {
+@@ -614,6 +739,7 @@
        if (result === PamResult.Success) {
          root.authenticatingPassword = false
          root.pendingPassword = ""
@@ -338,7 +434,7 @@ index 0c08dfcef..0b2bef8f5 100644
          root.finishUnlock()
        } else {
          root.handlePasswordFailure()
-@@ -874,10 +974,11 @@ Item {
+@@ -874,10 +1000,11 @@
        // transition that wakes the reader. lockIdleMonitor blanks when the
        // quiet window ends.
        if (!lockIdleMonitor.isIdle) return
@@ -352,7 +448,7 @@ index 0c08dfcef..0b2bef8f5 100644
      }
    }
  
-@@ -894,7 +995,7 @@ Item {
+@@ -894,7 +1021,7 @@
      onIsIdleChanged: {
        if (!root.lockRequested) return
        if (isIdle) {
