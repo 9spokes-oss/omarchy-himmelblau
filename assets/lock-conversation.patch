@@ -21,7 +21,7 @@
    property bool fingerprintConfigured: false
    property int fingerprintUnreachedStreak: 0
    property bool fingerprintAttemptReachedDevice: false
-@@ -59,6 +66,16 @@
+@@ -59,6 +66,19 @@
    property bool conversationError: false
    // The part of it that PAM said was wrong.
    property string conversationErrors: ""
@@ -35,10 +35,13 @@
 +  // The helper's prompt is a visible one, which Enter alone may answer. Kept
 +  // apart from responseVisible, which a blank clears.
 +  property bool recoveryPromptVisible: false
++  // A blank took what was typed at a prompt, so the next Enter alone is not
++  // its answer.
++  property bool typingErased: false
    property string failureMessage: ""
    property int failedAttempts: 0
    property string backgroundPath: ""
-@@ -150,7 +167,7 @@
+@@ -150,7 +170,7 @@
    }
  
    function recoverStrandedLock() {
@@ -47,7 +50,7 @@
  
      strandedLock = false
      logEvent("lock-stranded: recovering")
-@@ -209,6 +226,7 @@
+@@ -209,6 +229,7 @@
    }
  
    function resetAuthenticationState() {
@@ -55,7 +58,7 @@
      enteredPassword = ""
      pendingPassword = ""
      clearConversation()
-@@ -233,9 +251,34 @@
+@@ -233,9 +254,34 @@
      if (fingerprintPam.active) fingerprintPam.abort()
    }
  
@@ -92,7 +95,7 @@
        return false
      }
  
-@@ -244,6 +287,7 @@
+@@ -244,6 +290,7 @@
      armBlankTimer()
      logEvent("lock-requested")
      queueSessionLock()
@@ -100,10 +103,11 @@
  
      Qt.callLater(function() {
        root.refreshBackground()
-@@ -256,7 +300,10 @@
+@@ -256,7 +303,11 @@
    function finishUnlock() {
      if (!root.currentlyLocked()) return
  
++    if (pinRecovery) pinRecovery.unlockedSince = true
 +    recoveryBackoffMs = 0
 +    recoveryRetryAtMs = 0
      lockRequested = false
@@ -111,7 +115,7 @@
      pendingSessionLock = false
      sessionLockStabilizeTimer.stop()
      pendingSessionLockTimer.stop()
-@@ -290,6 +337,7 @@
+@@ -290,6 +341,7 @@
      }
      if (!wakeProcess.running) wakeProcess.running = true
      if (lockRequested) armBlankTimer(delayMs)
@@ -119,22 +123,39 @@
      resumeFingerprint()
      nudgeFingerprint()
    }
-@@ -324,8 +372,9 @@
+@@ -324,8 +376,10 @@
    // then takes both away again if nothing else happens. The idle service
    // repeats the same request without sleeping, so the sleep has to be seen.
    function noteSleepRequested() {
 -    // A sign-in left at a prompt isn't there for whoever wakes the machine.
 -    if (awaitingResponse) dropPasswordAttempt()
++    enteredPassword = ""
 +    // A sign-in left at a prompt isn't there for whoever wakes the machine, nor
 +    // is a PIN change, which could still come to ask for the new PIN.
 +    if (awaitingResponse || pinRecovery) dropPasswordAttempt()
      if (!lockRequested || !fingerprintPaused) return
      // logind holds a suspend for its inhibitor delay, at most 15 seconds here.
      fingerprintResumeTimer.ticksLeft = 20
-@@ -393,6 +442,18 @@
+@@ -385,6 +439,12 @@
+ 
+   function runBlank() {
+     pauseFingerprint()
++    // Nobody may be there any more: what they typed but didn't send must not
++    // unlock for whoever presses Enter next.
++    if (enteredPassword !== "") {
++      typingErased = awaitingResponse
++      enteredPassword = ""
++    }
+     // Whoever comes back may type a password before the prompt is lit again.
+     responseVisible = false
+     if (!blankProcess.running) blankProcess.running = true
+@@ -393,6 +453,21 @@
    function submitPassword(value) {
      var password = String(value || "")
      if (!lockRequested) return
++    var erased = typingErased
++    typingErased = false
++    if (erased && password.length === 0) return
 +    if (pinRecovery) {
 +      // Enter on an empty hidden prompt is a stray key, not a PIN.
 +      if (!recoveringPIN || !awaitingResponse || !pinRecovery.running
@@ -150,7 +171,15 @@
      if (authenticatingPassword) {
        answerPrompt(password)
        return
-@@ -495,6 +556,12 @@
+@@ -487,6 +562,7 @@
+ 
+   function clearConversation() {
+     heldMessage.stop()
++    typingErased = false
+     awaitingResponse = false
+     promptMessage = ""
+     responseVisible = false
+@@ -495,6 +571,12 @@
      conversationErrors = ""
    }
  
@@ -163,15 +192,19 @@
    // Escape while PAM waits: drop the attempt without counting it as a failure.
    function cancelPasswordAttempt() {
      if (!authenticatingPassword) return
-@@ -503,6 +570,7 @@
+@@ -503,6 +585,11 @@
    }
  
    function dropPasswordAttempt() {
-+    if (pinRecovery) { stopPinRecovery("cancelled"); return }
++    if (pinRecovery) {
++      // Once the helper has said how it ended, only its exit is missing.
++      if (!pinRecovery.resultReceived) stopPinRecovery("cancelled")
++      return
++    }
      authenticatingPassword = false
      pendingPassword = ""
      enteredPassword = ""
-@@ -532,6 +600,128 @@
+@@ -532,6 +619,132 @@
      runWake()
    }
  
@@ -217,6 +250,9 @@
 +      clearPrompt()
 +      context.resultReceived = true
 +      context.reportedSuccess = message.success
++      // It exits by itself; if it hangs, it is stopped.
++      pinRecoverySignal = 15
++      pinRecoveryStopTimer.restart()
 +      return
 +    }
 +    // The helper sends at most 256 messages; its result line is not one of them.
@@ -274,17 +310,18 @@
 +    if (currentPinRecovery(context, attempt)) {
 +      enteredPassword = ""
 +      lastRecoveryResult = exitCode === 0 && context.reportedSuccess ? "success" : "failed"
-+      // After why it failed, if PAM said.
-+      var errors = conversationErrors
++      // After why it failed, if PAM said. Himmelblau says it as ordinary text.
++      var reason = conversationErrors || conversationMessage
 +      clearConversation()
 +      conversationMessage = lastRecoveryResult === "success" ? "PIN updated; sign in with the new PIN."
-+        : joinMessages(errors, "PIN change failed; sign in to check or retry recovery.")
++        : joinMessages(reason, "PIN change failed; sign in to check or retry recovery.")
 +      conversationError = lastRecoveryResult !== "success"
 +    }
-+    // Space out failed or cancelled attempts: 30 s, doubling up to 15 min.
++    // Space out failed or cancelled attempts: 30 s, doubling up to 15 min. An
++    // unlock since then has already cleared that.
 +    if (lastRecoveryResult === "success") {
 +      recoveryBackoffMs = 0
-+    } else {
++    } else if (!context.unlockedSince) {
 +      recoveryBackoffMs = Math.min(Math.max(30000, recoveryBackoffMs * 2), 900000)
 +      recoveryRetryAtMs = Date.now() + recoveryBackoffMs
 +    }
@@ -300,7 +337,7 @@
    function startFingerprint() {
      if (!lockRequested || !sessionLock.secure || !fingerprintConfigured || fingerprintPaused) return
      if (fingerprintPam.active || fingerprintAuthenticating) return
-@@ -676,6 +866,9 @@
+@@ -676,6 +889,9 @@
          onPasswordTextEdited: function(password) { root.enteredPassword = password }
          onSubmitPassword: function(password) { root.submitPassword(password) }
          onCancelRequested: root.cancelPasswordAttempt()
@@ -310,7 +347,7 @@
          onClearFailureRequested: root.failureMessage = ""
          onWakeRequested: root.runWake()
        }
-@@ -711,6 +904,7 @@
+@@ -711,6 +927,7 @@
        failureMessage: ""
        failedAttempts: 0
        inputEnabled: false
@@ -318,7 +355,7 @@
        loadBackground: root.previewVisible
        passwordText: ""
      }
-@@ -724,7 +918,7 @@
+@@ -724,7 +941,7 @@
  
    PamContext {
      id: passwordPam
@@ -327,7 +364,7 @@
      user: root.userName
  
      onPamMessage: root.handlePasswordMessage()
-@@ -923,7 +1117,7 @@
+@@ -923,7 +1140,7 @@
    Process {
      id: posterProc
      property string sourcePath: ""
@@ -336,7 +373,7 @@
      stdout: StdioCollector { id: posterOutput; waitForEnd: true }
      onExited: function(exitCode) {
        if (sourcePath !== root.backgroundPath) {
-@@ -1078,14 +1272,55 @@
+@@ -1078,14 +1295,56 @@
      }
    }
  
@@ -354,6 +391,7 @@
 +      property bool startedOnce: false
 +      property bool reportedSuccess: false
 +      property bool resultReceived: false
++      property bool unlockedSince: false
 +      property int messageCount: 0
 +      command: ["/usr/lib/omarchy-himmelblau/pin-change"]
 +      stdinEnabled: true
@@ -393,7 +431,7 @@
      watchChanges: true
      printErrors: false
      onLoaded: root.passwordPamConfigured = true
-@@ -1093,10 +1328,50 @@
+@@ -1093,10 +1352,50 @@
      onFileChanged: reload()
    }
  
@@ -446,7 +484,7 @@
  
      strandedLock = false
      strandedLockResolved = false
-@@ -1115,7 +1390,10 @@
+@@ -1115,7 +1414,10 @@
      target: "lock"
  
      function lock(): string {
@@ -458,7 +496,7 @@
        // omarchy-system-sleep-lock asks for the lock before every suspend.
        if (root.currentlyLocked()) root.noteSleepRequested()
        if (!root.currentlyLocked() && !root.beginLock()) return "failed"
-@@ -1141,9 +1419,14 @@
+@@ -1141,9 +1443,14 @@
          secure: sessionLock.secure,
          realScreens: root.realScreenCount(),
          passwordPam: root.passwordPamConfigured,

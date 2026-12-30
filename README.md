@@ -333,7 +333,8 @@ typed PIN answers nothing after it, so it can't be sent as a new PIN. Escape can
 attempt without counting a failure and leaves the screen locked. Suspending drops a
 sign-in left at a prompt, and any PIN reset under way, so whoever wakes the machine
 can't finish it. Omarchy's idle lock timer asks for the lock in the same way, so it
-drops them too, even with the screen already locked.
+drops them too, even with the screen already locked. Anything typed but not sent is
+erased when the display blanks (after 5 s without input) or the machine suspends.
 
 **Reset work PIN** (`Ctrl+R`, or click it) starts the configured account's recovery
 flow; it cannot itself unlock the desktop. A failed or cancelled reset starts a 30 s

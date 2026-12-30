@@ -100,7 +100,8 @@ What 4.6 changed and what carried over:
   from v4.6.0 (`6b6da2112e2a08afdd92313d41f02ba011beeaa1`) plus Omarchy's
   login screen changes (`login/generate.py`, `assets/login-screen.patch`; its commit
   `f1571f2e2`, with what that adds to `Password.qml` kept in `Splash.qml`, so that
-  `Password.qml` stays a link to Omarchy's). `assets/login-last-user.patch`, the
+  `Password.qml` stays a link to Omarchy's, and with a long prompt giving way to PAM's
+  latest line where there is no room for both). `assets/login-last-user.patch`, the
   companion's own, then prefills the account the last successful sign-in used.
 - **nsswitch.** Reinstalling `omarchy-settings` copies Omarchy's own
   `/etc/nsswitch.conf` over Himmelblau's entries. The `restore-nss` pacman hook puts

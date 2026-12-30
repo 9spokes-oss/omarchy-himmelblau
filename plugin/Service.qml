@@ -76,6 +76,9 @@ Item {
   // The helper's prompt is a visible one, which Enter alone may answer. Kept
   // apart from responseVisible, which a blank clears.
   property bool recoveryPromptVisible: false
+  // A blank took what was typed at a prompt, so the next Enter alone is not
+  // its answer.
+  property bool typingErased: false
   property string failureMessage: ""
   property int failedAttempts: 0
   property string backgroundPath: ""
@@ -300,6 +303,7 @@ Item {
   function finishUnlock() {
     if (!root.currentlyLocked()) return
 
+    if (pinRecovery) pinRecovery.unlockedSince = true
     recoveryBackoffMs = 0
     recoveryRetryAtMs = 0
     lockRequested = false
@@ -372,6 +376,7 @@ Item {
   // then takes both away again if nothing else happens. The idle service
   // repeats the same request without sleeping, so the sleep has to be seen.
   function noteSleepRequested() {
+    enteredPassword = ""
     // A sign-in left at a prompt isn't there for whoever wakes the machine, nor
     // is a PIN change, which could still come to ask for the new PIN.
     if (awaitingResponse || pinRecovery) dropPasswordAttempt()
@@ -434,6 +439,12 @@ Item {
 
   function runBlank() {
     pauseFingerprint()
+    // Nobody may be there any more: what they typed but didn't send must not
+    // unlock for whoever presses Enter next.
+    if (enteredPassword !== "") {
+      typingErased = awaitingResponse
+      enteredPassword = ""
+    }
     // Whoever comes back may type a password before the prompt is lit again.
     responseVisible = false
     if (!blankProcess.running) blankProcess.running = true
@@ -442,6 +453,9 @@ Item {
   function submitPassword(value) {
     var password = String(value || "")
     if (!lockRequested) return
+    var erased = typingErased
+    typingErased = false
+    if (erased && password.length === 0) return
     if (pinRecovery) {
       // Enter on an empty hidden prompt is a stray key, not a PIN.
       if (!recoveringPIN || !awaitingResponse || !pinRecovery.running
@@ -548,6 +562,7 @@ Item {
 
   function clearConversation() {
     heldMessage.stop()
+    typingErased = false
     awaitingResponse = false
     promptMessage = ""
     responseVisible = false
@@ -570,7 +585,11 @@ Item {
   }
 
   function dropPasswordAttempt() {
-    if (pinRecovery) { stopPinRecovery("cancelled"); return }
+    if (pinRecovery) {
+      // Once the helper has said how it ended, only its exit is missing.
+      if (!pinRecovery.resultReceived) stopPinRecovery("cancelled")
+      return
+    }
     authenticatingPassword = false
     pendingPassword = ""
     enteredPassword = ""
@@ -642,6 +661,9 @@ Item {
       clearPrompt()
       context.resultReceived = true
       context.reportedSuccess = message.success
+      // It exits by itself; if it hangs, it is stopped.
+      pinRecoverySignal = 15
+      pinRecoveryStopTimer.restart()
       return
     }
     // The helper sends at most 256 messages; its result line is not one of them.
@@ -699,17 +721,18 @@ Item {
     if (currentPinRecovery(context, attempt)) {
       enteredPassword = ""
       lastRecoveryResult = exitCode === 0 && context.reportedSuccess ? "success" : "failed"
-      // After why it failed, if PAM said.
-      var errors = conversationErrors
+      // After why it failed, if PAM said. Himmelblau says it as ordinary text.
+      var reason = conversationErrors || conversationMessage
       clearConversation()
       conversationMessage = lastRecoveryResult === "success" ? "PIN updated; sign in with the new PIN."
-        : joinMessages(errors, "PIN change failed; sign in to check or retry recovery.")
+        : joinMessages(reason, "PIN change failed; sign in to check or retry recovery.")
       conversationError = lastRecoveryResult !== "success"
     }
-    // Space out failed or cancelled attempts: 30 s, doubling up to 15 min.
+    // Space out failed or cancelled attempts: 30 s, doubling up to 15 min. An
+    // unlock since then has already cleared that.
     if (lastRecoveryResult === "success") {
       recoveryBackoffMs = 0
-    } else {
+    } else if (!context.unlockedSince) {
       recoveryBackoffMs = Math.min(Math.max(30000, recoveryBackoffMs * 2), 900000)
       recoveryRetryAtMs = Date.now() + recoveryBackoffMs
     }
@@ -1286,6 +1309,7 @@ Item {
       property bool startedOnce: false
       property bool reportedSuccess: false
       property bool resultReceived: false
+      property bool unlockedSince: false
       property int messageCount: 0
       command: ["/usr/lib/omarchy-himmelblau/pin-change"]
       stdinEnabled: true

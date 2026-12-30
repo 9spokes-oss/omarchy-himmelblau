@@ -467,7 +467,11 @@ assert.equal(k.submits, 1);
 // Under the field: a prompt that doesn't fit in it, then the latest lines there is room for.
 assert.equal(k.latest('', 'Number: 76\nWaiting', 2, 20), 'Number: 76\nWaiting');
 assert.equal(k.latest('Code:', 'a\nthis one takes two rows\nkey', 4, 20), 'Code:\nthis one takes two rows\nkey');
-assert.equal(k.latest('Code:', 'a\nb', 1, 20), 'Code:\nb'); // Always the last one.
+// Short of room, the latest line (a number to match) comes before the prompt, whose last
+// line the field shows anyway.
+assert.equal(k.latest('Code:', 'a\nb', 1, 20), 'b');
+assert.equal(k.latest('Setup key: 1\nCode:', 'a\nb', 2, 20), 'Code:\nb');
+assert.equal(k.latest('Setup key: 1\nCode:', '', 1, 20), 'Setup key: 1\nCode:');
 assert.equal(k.latest('', '', 5, 20), '');
 
 console.log('PASS: login screen conversations: typed UPN, PAM prompts and messages, expiry, cancel and retry, last user, held Enter');

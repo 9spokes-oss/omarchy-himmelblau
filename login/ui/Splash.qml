@@ -71,11 +71,14 @@ PanelWindow {
   }
 
   // The prompt and as many of the message's last lines as fit in `rows`, with
-  // about `columns` characters to a row before a line wraps.
+  // about `columns` characters to a row before a line wraps. Short of room, the
+  // prompt gives way to the message's last line (a number to match).
   function latest(prompt, message, rows, columns) {
     const taken = line => Math.max(1, Math.ceil(line.length / columns))
     const asked = prompt === "" ? [] : prompt.split("\n")
     const lines = message === "" ? [] : message.split("\n")
+    const needed = () => [...asked, ...lines.slice(-1)].reduce((sum, line) => sum + taken(line), 0)
+    while (lines.length > 0 && asked.length > 0 && needed() > rows) asked.shift()
     let left = asked.reduce((sum, line) => sum - taken(line), rows)
     let first = lines.length
     while (first > 0 && (left -= taken(lines[first - 1])) >= 0) first--
