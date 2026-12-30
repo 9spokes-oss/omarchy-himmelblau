@@ -1,5 +1,26 @@
 # Maintenance and validation
 
+## Login and lock prompts, after 0.8.1
+
+Checked on 2026-12-30 in a lab VM with Omarchy 4.6.2 and Himmelblau 4.0.11-3, using a
+package built from the branch and a local account. A lab-only PAM module played
+Himmelblau's messages, and a script stood in for the PIN change helper.
+
+- Enter held for two seconds after the account name: 0.8.1's login screen sent 31 empty
+  answers over six attempts, this one none. On both screens a held Enter answers one prompt.
+- Messages in a row and prompts too long for the field show in full on both screens. On the
+  lock they stay clear of the Cancel line and the setup warning; of 31 messages the last 12
+  show.
+- On the lock, Undo brings nothing back after an erase, and a visible prompt is typed hidden
+  once the display has blanked.
+- A real suspend dropped a sign-in left at a prompt, and closed the PIN change helper's input
+  before the machine slept. The screen stayed locked both times.
+- A failed PIN reset keeps the reason PAM gave. With the real lock service back, a wrong
+  password was refused and the right one unlocked.
+- Not covered: how the lock looks after a resume (the VM's display stayed off, with virtio-gpu
+  errors in the kernel log), an Entra sign-in or PIN reset, Omarchy 4.6.3, and more than one
+  screen.
+
 ## 0.8.1: upgrades that finish themselves
 
 Checked on 2026-12-24 in the lab VM, with Himmelblau 4.0.11-3. Only the upgrade path

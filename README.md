@@ -332,14 +332,15 @@ refused) shows below the field until the next answer. Once such a message has sh
 typed PIN answers nothing after it, so it can't be sent as a new PIN. Escape cancels an
 attempt without counting a failure and leaves the screen locked. Suspending drops a
 sign-in left at a prompt, and any PIN reset under way, so whoever wakes the machine
-can't finish it.
+can't finish it. Omarchy's idle lock timer asks for the lock in the same way, so it
+drops them too, even with the screen already locked.
 
 **Reset work PIN** (`Ctrl+R`, or click it) starts the configured account's recovery
 flow; it cannot itself unlock the desktop. A failed or cancelled reset starts a 30 s
 backoff, doubling up to 15 min. The locker keeps this in memory and clears it on unlock
 or successful reset, and displays the remaining wait. An unanswered prompt is cancelled
 after 60 s without user activity. Silent MFA/network waits use backend timeouts and are
-not cancelled by this prompt timer.
+not cancelled by this prompt timer, only by a suspend or the idle lock timer.
 
 The conversation handling is Omarchy's own proposed change (its `pam-conversation`
 branch, `assets/lock-omarchy-conversation.patch`); the clone adds the reset, its backoff,
