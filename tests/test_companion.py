@@ -1300,12 +1300,11 @@ class CompanionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         digests = {name: m.digest((ROOT / 'login' / name).read_bytes())
                    for name in ('ui/greeter.qml', 'ui/Splash.qml')}
-        # Omarchy's pam-conversation branch as lab A ran it, and in greeter.qml an error PAM
-        # shows expires the password typed beforehand, then the last user's name prefilled
+        # Omarchy's login screen changes, then in greeter.qml the last user's name prefilled
         # (assets/login-last-user.patch; tests/greeter-conversation.mjs).
         self.assertEqual(digests, {
-            'ui/greeter.qml': 'cf43eb301cd5cfc404a0bd742da1a49dd5be5d10734f6e7863dc354f12a45393',
-            'ui/Splash.qml': '74e1e147495c9da2053380de446b0138c6c9562206e3577792d33d45dd237908'})
+            'ui/greeter.qml': '34cf6c0cb8eedbd77c5aae094327e0c63d663bf2515ad5fc53ac3a588eac4a2c',
+            'ui/Splash.qml': '5c803fb076913198fa25341a3c4d1881db1dbadc49e9955579eeb5a339540e69'})
         pins = dict(reversed(line.split('  ')) for line in (ROOT / 'login/upstream.sha256').read_text().splitlines())
         self.assertEqual(sorted(pins), ['greeter', 'greeter.lua', *sorted(
             f'ui/{name}.qml' for name in ('Eye', 'Keyboard', 'Layouts', 'Lock', 'Logo', 'Password', 'Splash',

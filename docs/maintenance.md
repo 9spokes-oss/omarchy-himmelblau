@@ -1,5 +1,26 @@
 # Maintenance and validation
 
+## Login and lock prompts, after 0.8.1
+
+Checked on 2026-12-30 in a lab VM with Omarchy 4.6.2 and Himmelblau 4.0.11-3, using a
+package built from the branch and a local account. A lab-only PAM module played
+Himmelblau's messages, and a script stood in for the PIN change helper.
+
+- Enter held for two seconds after the account name: 0.8.1's login screen sent 31 empty
+  answers over six attempts, this one none. On both screens a held Enter answers one prompt.
+- Messages in a row and prompts too long for the field show in full on both screens. On the
+  lock they stay clear of the Cancel line and the setup warning; of 31 messages the last 12
+  show.
+- On the lock, Undo brings nothing back after an erase, and a visible prompt is typed hidden
+  once the display has blanked.
+- A real suspend dropped a sign-in left at a prompt, and closed the PIN change helper's input
+  before the machine slept. The screen stayed locked both times.
+- A failed PIN reset keeps the reason PAM gave. With the real lock service back, a wrong
+  password was refused and the right one unlocked.
+- Not covered: how the lock looks after a resume (the VM's display stayed off, with virtio-gpu
+  errors in the kernel log), an Entra sign-in or PIN reset, Omarchy 4.6.3, and more than one
+  screen.
+
 ## 0.8.1: upgrades that finish themselves
 
 Checked on 2026-12-24 in the lab VM, with Himmelblau 4.0.11-3. Only the upgrade path
@@ -77,9 +98,9 @@ What 4.6 changed and what carried over:
   prompt. So `setup` doesn't touch it: a drop-in starts greetd with the companion's
   own configuration (no `[initial_session]`) and its copy of the login screen, made
   from v4.6.0 (`6b6da2112e2a08afdd92313d41f02ba011beeaa1`) plus Omarchy's
-  `pam-conversation` branch (`login/generate.py`, `assets/login-screen.patch`). The
-  patch adds one change to the branch: an error PAM shows also expires the password
-  typed beforehand, as a held message does. `assets/login-last-user.patch`, the
+  login screen changes (`login/generate.py`, `assets/login-screen.patch`; its commit
+  `f1571f2e2`, with what that adds to `Password.qml` kept in `Splash.qml`, so that
+  `Password.qml` stays a link to Omarchy's). `assets/login-last-user.patch`, the
   companion's own, then prefills the account the last successful sign-in used.
 - **nsswitch.** Reinstalling `omarchy-settings` copies Omarchy's own
   `/etc/nsswitch.conf` over Himmelblau's entries. The `restore-nss` pacman hook puts
@@ -87,9 +108,9 @@ What 4.6 changed and what carried over:
   are still missing.
 - **The lock clone** is regenerated from v4.6.0's `shell/plugins/lock`
   (`1b37ae97a9c2f52ed8ad156182f6b6505175d10e`, the same tree as the tag): Omarchy's
-  `pam-conversation` change first (its commit `86340095b`), then the clone's own
-  features, among them the same error expiry as the login screen's. The companion checks only that Omarchy's installed lock files are
-  v4.6.0's.
+  `pam-conversation` change first (its commit `b93a3b680`, without its placement for
+  themes that move the field), then the clone's own features. The companion checks only
+  that Omarchy's installed lock files are v4.6.0's.
 - **OpenSSL.** 4.6 ships OpenSSL 4.1. A Himmelblau package linked against OpenSSL 3
   loads only with Arch's `openssl-3` compatibility package, which the lab had.
 

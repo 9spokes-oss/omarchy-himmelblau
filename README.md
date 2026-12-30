@@ -127,10 +127,10 @@ PIN enrolment and other accounts don't. `doctor` warns and names the files; upda
 Omarchy and the companion.
 
 At the login screen, type the account (the work UPN, or a local account's name) and
-press Enter, then answer each prompt. PAM's prompt is the field's placeholder; secrets
-are masked unless PAM says otherwise, and Microsoft's messages (the number to enter in
-Authenticator, for example) show below the field. Escape at a prompt starts over. An
-expired local password can't be changed here: greetd 0.10.3 never runs PAM's password
+press Enter, then answer each prompt. PAM's prompt is the field's placeholder (one too
+long for the field shows in full below it); secrets are masked unless PAM says otherwise,
+and Microsoft's messages (the number to enter in Authenticator, for example) show below
+the field until the next answer. Escape at a prompt starts over. An expired local password can't be changed here: greetd 0.10.3 never runs PAM's password
 change, so change it from a text console.
 
 The field starts with the account the last successful sign-in used: press Enter to
@@ -328,21 +328,24 @@ Type the Hello PIN (or a local account's password) and press Enter: it answers P
 first secret prompt. Anything PAM asks after that (a new PIN, a one-time code) is asked
 in the field in turn, with PAM's prompt as the placeholder, masked unless PAM says
 otherwise; what it says without asking (the number to enter in Authenticator, why it
-refused) shows below the field. Once such a message has shown, the typed PIN answers
-nothing after it, so it can't be sent as a new PIN. Escape cancels an attempt without
-counting a failure and leaves the screen locked.
+refused) shows below the field until the next answer. Once such a message has shown, the
+typed PIN answers nothing after it, so it can't be sent as a new PIN. Escape cancels an
+attempt without counting a failure and leaves the screen locked. Suspending drops a
+sign-in left at a prompt, and any PIN reset under way, so whoever wakes the machine
+can't finish it. Omarchy's idle lock timer asks for the lock in the same way, so it
+drops them too, even with the screen already locked.
 
 **Reset work PIN** (`Ctrl+R`, or click it) starts the configured account's recovery
 flow; it cannot itself unlock the desktop. A failed or cancelled reset starts a 30 s
 backoff, doubling up to 15 min. The locker keeps this in memory and clears it on unlock
 or successful reset, and displays the remaining wait. An unanswered prompt is cancelled
 after 60 s without user activity. Silent MFA/network waits use backend timeouts and are
-not cancelled by this prompt timer.
+not cancelled by this prompt timer, only by a suspend or the idle lock timer.
 
 The conversation handling is Omarchy's own proposed change (its `pam-conversation`
 branch, `assets/lock-omarchy-conversation.patch`); the clone adds the reset, its backoff,
-the prompt timeout, the setup check, the companion's PAM service and an error's expiry of
-the typed password on top (`assets/lock-conversation.patch`, `assets/lock-view.patch`).
+the prompt timeout, the setup check and the companion's PAM service on top
+(`assets/lock-conversation.patch`, `assets/lock-view.patch`).
 
 The locker helper is unprivileged, accepts no alternate user/service argument, and
 binds its current UID to the root-managed configured UPN. It requires successful PAM

@@ -10,7 +10,7 @@ const source = greeter.replace(/(id: held\b[\s\S]*?)onTriggered: \{/,
   '$1function heldTriggered() { var message = held.message;');
 assert.notEqual(source, greeter);
 
-const FUNCTIONS = ['dismiss', 'submit', 'restart', 'remembered', 'remember', 'cancel', 'refuse', 'onAuthMessage', 'onReadyToLaunch',
+const FUNCTIONS = ['dismiss', 'submit', 'restart', 'remembered', 'remember', 'cancel', 'say', 'joined', 'refuse', 'onAuthMessage', 'onReadyToLaunch',
   'onAuthFailure', 'onError', 'heldTriggered'];
 const GreetdState = { Inactive: 0, Authenticating: 1, ReadyToLaunch: 2, Launching: 3, Launched: 4 };
 
@@ -30,6 +30,7 @@ function harness(namedUser = '', saved = '') {
     echo: namedUser === '',
     message: '',
     messageIsError: false,
+    wrong: '',
     GreetdState,
     console: { warn() {} },
     password: {
@@ -54,8 +55,9 @@ function harness(namedUser = '', saved = '') {
   };
   state.held = {
     running: false,
+    starts: 0,
     message: '',
-    restart() { this.running = true; },
+    restart() { this.running = true; this.starts++; },
     stop() { this.running = false; },
     triggered() { this.running = false; state.heldTriggered(); },
   };
@@ -127,8 +129,9 @@ assert.equal(s.held.running, false);
 greetd.say('Set up a PIN');
 greetd.ask('New PIN: ');
 assert.equal(s.prompt, 'New PIN:');
-assert.equal(s.message, 'Set up a PIN');
+assert.equal(s.message, 'Open your Authenticator app, and enter the number 76.\nSet up a PIN');
 s.type('dummy-new-pin');
+assert.equal(s.message, ''); // An answer clears what led up to it.
 assert.equal(s.fakeProgress.running, true);
 greetd.ask('Confirm PIN: ');
 assert.equal(s.fakeProgress.running, false);
@@ -184,6 +187,71 @@ assert.deepEqual(greetd.replies, []);
 assert.equal(s.step, 'prompt');
 assert.equal(s.prompt, 'New PIN:');
 assert.equal(s.message, 'The PIN is no longer valid.');
+
+// What PAM says in a row shows together: Himmelblau warns that another wrong PIN will
+// reset it, in ordinary text, just before it asks again. Said twice running, it shows once.
+s = harness('alice@example.com');
+greetd = s.Greetd;
+s.type('dummy-pin');
+greetd.ask('PIN: ');
+greetd.say('Failed to authenticate with Hello PIN. One more failed attempt will reset your Linux Hello PIN.\n');
+greetd.say('Use the Linux Hello PIN for this device.');
+greetd.say('Use the Linux Hello PIN for this device.');
+greetd.ask('PIN: ');
+assert.equal(s.message, 'Failed to authenticate with Hello PIN. One more failed attempt will reset your Linux Hello PIN.\nUse the Linux Hello PIN for this device.');
+assert.equal(s.messageIsError, false);
+// An error replaces what PAM said on the way, and more text goes under it.
+greetd.say('Incorrect PIN.', true);
+greetd.say('It is blocked.', true);
+assert.equal(s.message, 'Incorrect PIN.\nIt is blocked.');
+assert.equal(s.messageIsError, true);
+greetd.say('Use the Linux Hello PIN for this device.');
+greetd.ask('PIN: ');
+assert.equal(s.message, 'Incorrect PIN.\nIt is blocked.\nUse the Linux Hello PIN for this device.');
+// The next answer clears it, and a failure keeps only what PAM said was wrong.
+s.type('dummy-pin');
+assert.equal(s.message, '');
+greetd.say('Incorrect PIN.', true);
+greetd.say('Asking the server.');
+greetd.fail();
+assert.equal(s.message, 'Incorrect PIN.');
+assert.equal(s.messageIsError, true);
+// The next sign-in starts without it.
+s.type('dummy-pin');
+assert.equal(s.message, '');
+greetd.fail();
+assert.equal(s.message, '');
+assert.equal(s.messageIsError, false);
+
+// Messages held back together show together, a quarter of a second after the first:
+// each new one must not keep the typed password waiting longer.
+s = harness('alice@example.com');
+greetd = s.Greetd;
+s.type('dummy-password');
+greetd.say('Open your Authenticator app.');
+greetd.say('Number: 76');
+assert.equal(s.held.starts, 1);
+s.held.triggered();
+assert.equal(s.message, 'Open your Authenticator app.\nNumber: 76');
+assert.equal(s.pending, '');
+
+// However a sign-in ends, what PAM said on the way doesn't stay for the next person.
+for (const end of [() => s.dismiss(), () => greetd.fail(), () => s.onError('connection lost')]) {
+  s = harness();
+  greetd = s.Greetd;
+  s.type('carol@example.com');
+  greetd.say('Your setup key is ABCD.');
+  greetd.ask('One-time code: ');
+  end();
+  assert.equal(s.message, '');
+  assert.equal(s.step, 'user');
+}
+
+// Only the last 60 lines are kept.
+s = harness();
+for (let i = 0; i < 100; i++) s.say(`line ${i}`, false);
+assert.equal(s.message.split('\n').length, 60);
+assert.ok(s.message.endsWith('line 99'));
 
 // A visible prompt is asked in the clear, and the typed password answers nothing.
 s = harness('alice@example.com');
@@ -337,4 +405,69 @@ greetd.ask('PIN: ');
 greetd.ready();
 assert.deepEqual(s.lastUser.saves, []);
 
-console.log('PASS: login screen conversations: typed UPN, PAM prompts and messages, expiry, cancel and retry, last user');
+// The screen's keys (login/ui/Splash.qml), with Omarchy's own Password.qml.
+const splash = readFileSync(new URL('../login/ui/Splash.qml', import.meta.url), 'utf8');
+const lineEditing = readFileSync(new URL('fixtures/splash/ui/Password.qml', import.meta.url), 'utf8');
+const Qt = { Key_Return: 1, Key_Enter: 2, Key_Backspace: 3, Key_Tab: 4, Key_A: 5, ControlModifier: 1, AltModifier: 2, MetaModifier: 4, ShiftModifier: 8 };
+function keys() {
+  const state = {
+    Qt,
+    now: 1000,
+    submits: 0,
+    typed: '',
+    releasedKey: 0,
+    releasedAtMs: 0,
+    field: { visible: true },
+    layouts: { count: 1 },
+    shell: { submit() { state.submits++; } },
+    password: { revealHeld: false, append(text) { state.typed += text; }, removeLast() { state.typed = state.typed.slice(0, -1); } },
+  };
+  state.window = state;
+  state.Date = { now() { return state.now; } };
+  loadFunctions(lineEditing, ['actionForKey'], Object.assign(state.password, { Qt }));
+  loadFunctions(splash.replace('Keys.onPressed: event => {', 'function pressed(event) {')
+    .replace('Keys.onReleased: event => {', 'function released(event) {'),
+  ['latest', 'noteRelease', 'isRepeat', 'pressed', 'released'], state);
+  state.press = (key, text = '', isAutoRepeat = false) => state.pressed({ key, text, isAutoRepeat, modifiers: 0 });
+  state.release = (key) => state.released({ key, isAutoRepeat: false });
+  return state;
+}
+
+// Qt sends a held key as a release and a fresh press at once, over and over: a held
+// Enter submits once, and the next one submits again.
+let k = keys();
+k.press(Qt.Key_Return, '\r');
+for (let i = 0; i < 30; i++) {
+  k.now += 40;
+  k.release(Qt.Key_Return);
+  k.press(Qt.Key_Return, '\r');
+}
+assert.equal(k.submits, 1);
+k.now += 40;
+k.press(Qt.Key_Return, '\r', true); // Marked as a repeat, too.
+assert.equal(k.submits, 1);
+k.release(Qt.Key_Return);
+k.now += 60;
+k.press(Qt.Key_Return, '\r');
+assert.equal(k.submits, 2);
+// A held Backspace still clears the field, and Enter right after another key counts.
+k = keys();
+k.typed = 'abcd';
+for (let i = 0; i < 4; i++) {
+  k.press(Qt.Key_Backspace);
+  k.release(Qt.Key_Backspace);
+}
+assert.equal(k.typed, '');
+k.press(Qt.Key_A, 'a');
+k.release(Qt.Key_A);
+k.press(Qt.Key_Return, '\r');
+assert.equal(k.typed, 'a');
+assert.equal(k.submits, 1);
+
+// Under the field: a prompt that doesn't fit in it, then the latest lines there is room for.
+assert.equal(k.latest('', 'Number: 76\nWaiting', 2, 20), 'Number: 76\nWaiting');
+assert.equal(k.latest('Code:', 'a\nthis one takes two rows\nkey', 4, 20), 'Code:\nthis one takes two rows\nkey');
+assert.equal(k.latest('Code:', 'a\nb', 1, 20), 'Code:\nb'); // Always the last one.
+assert.equal(k.latest('', '', 5, 20), '');
+
+console.log('PASS: login screen conversations: typed UPN, PAM prompts and messages, expiry, cancel and retry, last user, held Enter');

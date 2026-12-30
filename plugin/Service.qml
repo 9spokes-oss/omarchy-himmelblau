@@ -64,6 +64,8 @@ Item {
   property bool responseVisible: false
   property string conversationMessage: ""
   property bool conversationError: false
+  // The part of it that PAM said was wrong.
+  property string conversationErrors: ""
   property var pinRecovery: null
   property bool recoveringPIN: false
   property int recoveryAttempt: 0
@@ -71,6 +73,9 @@ Item {
   property int pinRecoverySignal: 15
   property int recoveryBackoffMs: 0
   property double recoveryRetryAtMs: 0
+  // The helper's prompt is a visible one, which Enter alone may answer. Kept
+  // apart from responseVisible, which a blank clears.
+  property bool recoveryPromptVisible: false
   property string failureMessage: ""
   property int failedAttempts: 0
   property string backgroundPath: ""
@@ -367,6 +372,9 @@ Item {
   // then takes both away again if nothing else happens. The idle service
   // repeats the same request without sleeping, so the sleep has to be seen.
   function noteSleepRequested() {
+    // A sign-in left at a prompt isn't there for whoever wakes the machine, nor
+    // is a PIN change, which could still come to ask for the new PIN.
+    if (awaitingResponse || pinRecovery) dropPasswordAttempt()
     if (!lockRequested || !fingerprintPaused) return
     // logind holds a suspend for its inhibitor delay, at most 15 seconds here.
     fingerprintResumeTimer.ticksLeft = 20
@@ -426,6 +434,8 @@ Item {
 
   function runBlank() {
     pauseFingerprint()
+    // Whoever comes back may type a password before the prompt is lit again.
+    responseVisible = false
     if (!blankProcess.running) blankProcess.running = true
   }
 
@@ -435,8 +445,8 @@ Item {
     if (pinRecovery) {
       // Enter on an empty hidden prompt is a stray key, not a PIN.
       if (!recoveringPIN || !awaitingResponse || !pinRecovery.running
-          || (password.length === 0 && !responseVisible)) return
-      clearPrompt()
+          || (password.length === 0 && !recoveryPromptVisible)) return
+      clearConversation()
       try {
         var encoded = encodeURIComponent(password)
         if (encoded.length > 12288) { stopPinRecovery("failed"); return }
@@ -491,30 +501,38 @@ Item {
       // if no prompt follows at once, and then PAM has gone on to something
       // else, so the typed password answers nothing after it.
       if (pendingPassword.length > 0 && !passwordPam.messageIsError) {
-        heldMessage.message = passwordPam.message
-        heldMessage.restart()
+        heldMessage.message = heldMessage.running ? joinMessages(heldMessage.message, passwordPam.message) : passwordPam.message
+        if (!heldMessage.running) heldMessage.restart()
         return
       }
       // An error shows at once, and expires the typed password just the same.
       heldMessage.stop()
       pendingPassword = ""
-      conversationMessage = passwordPam.message
-      conversationError = passwordPam.messageIsError
+      showConversationMessage(passwordPam.message, passwordPam.messageIsError)
       runWake()
     }
+  }
+
+  // PAM can say several things in a row (why it refused, then what to enter),
+  // so each goes under the last, one said twice running once. What it says is
+  // wrong replaces what it said along the way.
+  function showConversationMessage(text, error) {
+    if (error) conversationErrors = joinMessages(conversationErrors, text)
+    conversationMessage = error ? conversationErrors : joinMessages(conversationMessage, text)
+    conversationError = error
+  }
+
+  function joinMessages(before, text) {
+    text = text.replace(/^\n+|\s+$/g, "")
+    if (text === "" || ("\n" + before).endsWith("\n" + text)) return before
+    return (before === "" ? text : before + "\n" + text).split("\n").slice(-60).join("\n")
   }
 
   function answerPrompt(response) {
     if (!awaitingResponse || !passwordPam.active || !passwordPam.responseRequired) return
     runWake()
-    clearPrompt()
+    clearConversation()
     passwordPam.respond(response)
-  }
-
-  function clearPrompt() {
-    awaitingResponse = false
-    promptMessage = ""
-    responseVisible = false
   }
 
   Timer {
@@ -523,8 +541,7 @@ Item {
     interval: 250
     onTriggered: {
       root.pendingPassword = ""
-      root.conversationMessage = message
-      root.conversationError = false
+      root.showConversationMessage(message, false)
       root.runWake()
     }
   }
@@ -536,18 +553,29 @@ Item {
     responseVisible = false
     conversationMessage = ""
     conversationError = false
+    conversationErrors = ""
+  }
+
+  function clearPrompt() {
+    awaitingResponse = false
+    promptMessage = ""
+    responseVisible = false
   }
 
   // Escape while PAM waits: drop the attempt without counting it as a failure.
   function cancelPasswordAttempt() {
-    if (pinRecovery) { stopPinRecovery("cancelled"); return }
     if (!authenticatingPassword) return
+    dropPasswordAttempt()
+    runWake()
+  }
+
+  function dropPasswordAttempt() {
+    if (pinRecovery) { stopPinRecovery("cancelled"); return }
     authenticatingPassword = false
     pendingPassword = ""
     enteredPassword = ""
     clearConversation()
     if (passwordPam.active) passwordPam.abort()
-    runWake()
   }
 
   // onError and onCompleted can both fire; settle each password attempt once
@@ -562,7 +590,8 @@ Item {
     awaitingResponse = false
     promptMessage = ""
     responseVisible = false
-    if (!conversationError) conversationMessage = ""
+    conversationMessage = conversationErrors
+    conversationError = conversationErrors !== ""
     if (!lockRequested) return
 
     enteredPassword = ""
@@ -626,10 +655,10 @@ Item {
       if (typeof message.visible !== "boolean") { stopPinRecovery("failed"); return }
       promptMessage = message.text.trim()
       responseVisible = message.visible
+      recoveryPromptVisible = message.visible
       awaitingResponse = true
     } else if (message.text.length > 0) {
-      conversationMessage = message.text
-      conversationError = message.type === "error"
+      showConversationMessage(message.text, message.type === "error")
     }
     runWake()
   }
@@ -643,7 +672,7 @@ Item {
     recoveryAttempt += 1
     lastRecoveryResult = result
     enteredPassword = ""
-    clearPrompt()
+    clearConversation()
     conversationMessage = "PIN change stopped; it may already have completed. Sign in to check."
     conversationError = result === "failed"
     if (!context.running) {
@@ -670,7 +699,11 @@ Item {
     if (currentPinRecovery(context, attempt)) {
       enteredPassword = ""
       lastRecoveryResult = exitCode === 0 && context.reportedSuccess ? "success" : "failed"
-      conversationMessage = lastRecoveryResult === "success" ? "PIN updated; sign in with the new PIN." : "PIN change failed; sign in to check or retry recovery."
+      // After why it failed, if PAM said.
+      var errors = conversationErrors
+      clearConversation()
+      conversationMessage = lastRecoveryResult === "success" ? "PIN updated; sign in with the new PIN."
+        : joinMessages(errors, "PIN change failed; sign in to check or retry recovery.")
       conversationError = lastRecoveryResult !== "success"
     }
     // Space out failed or cancelled attempts: 30 s, doubling up to 15 min.

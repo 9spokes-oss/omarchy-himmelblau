@@ -20,15 +20,21 @@
    readonly property int fieldWidth: 381
    readonly property int fieldHeight: 67
    readonly property int outlineThickness: 3
-@@ -59,6 +63,7 @@
+@@ -60,8 +64,13 @@
+   // A video wallpaper shows its still poster: nothing plays behind the lock.
+   readonly property bool video: Util.isVideoPath(root.backgroundPath)
  
++  // What the lock shows under PAM's messages, which they leave room for.
++  readonly property real belowMessages: (lockAction.visible ? 18 + lockAction.height : 0)
++    + (lockWarning.visible ? 48 + lockWarning.height : 0)
++
    signal submitPassword(string password)
    signal cancelRequested()
 +  signal recoveryRequested()
    signal passwordTextEdited(string password)
    signal clearFailureRequested()
    signal wakeRequested()
-@@ -248,7 +253,11 @@
+@@ -292,7 +301,11 @@
              event.accepted = true
              return
            }
@@ -41,7 +47,7 @@
              root.cancelRequested()
              event.accepted = true
            } else if (event.key === Qt.Key_Escape || (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U)) {
-@@ -316,6 +325,7 @@
+@@ -360,6 +373,7 @@
      // What PAM said without asking: touch your key, the number to match on
      // your phone, why it refused.
      Text {
@@ -49,13 +55,23 @@
        objectName: "conversationMessage"
        textFormat: Text.PlainText
        anchors.top: fingerprintUnavailableNotice.visible ? fingerprintUnavailableNotice.bottom : inputField.bottom
-@@ -332,5 +342,40 @@
+@@ -368,7 +382,7 @@
+       width: Math.min(parent.width - 80, root.fieldWidth * 2)
+       visible: text.length > 0
+       // The prompt, then as many of the latest lines as fit under it.
+-      readonly property int room: Math.max(1, Math.floor((parent.height - y - 20) / (font.pixelSize * 1.4)))
++      readonly property int room: Math.max(1, Math.floor((parent.height - y - 20 - root.belowMessages) / (font.pixelSize * 1.4)))
+       text: root.latestLines(root.promptCut ? root.promptMessage : "", root.conversationMessage, room, width / (font.pixelSize * 0.62))
+       color: root.conversationError ? Commons.Color.lock.textError : Commons.Color.lock.text
+       font.family: Style.font.family
+@@ -378,5 +392,42 @@
        elide: Text.ElideRight
        horizontalAlignment: Text.AlignHCenter
      }
 +
 +    // The work account's PIN reset, or how to stop what is running.
 +    Text {
++      id: lockAction
 +      objectName: "lockAction"
 +      textFormat: Text.PlainText
 +      anchors.top: conversationMessage.visible ? conversationMessage.bottom
@@ -74,6 +90,7 @@
 +    }
 +
 +    Text {
++      id: lockWarning
 +      objectName: "lockWarning"
 +      anchors.bottom: parent.bottom
 +      anchors.bottomMargin: 48
