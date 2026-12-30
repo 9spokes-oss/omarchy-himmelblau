@@ -26,7 +26,7 @@ const FUNCTIONS = [
   'finishPinRecovery', 'currentlyLocked', 'resetAuthenticationState', 'finishUnlock', 'promptStateChanged',
   'authenticationStateChanged', 'idlePromptTriggered', 'heldTriggered', 'passwordPamService',
   'passwordCompleted', 'passwordError', 'showConversationMessage', 'joinMessages', 'dropPasswordAttempt',
-  'noteSleepRequested', 'runBlank',
+  'noteSleepRequested', 'eraseTyping', 'runBlank',
 ];
 
 function stoppedTimer() {
@@ -49,6 +49,7 @@ function harness() {
     conversationError: false,
     conversationErrors: '',
     recoveryPromptVisible: false,
+    typingErased: false,
     fingerprintPaused: false,
     pauseFingerprint() {},
     blankProcess: { running: false },
@@ -316,7 +317,7 @@ for (const end of [
   assert.equal(s.authenticatingPassword, false);
   assert.equal(s.awaitingResponse, false);
   assert.equal(s.promptMessage, '');
-  assert.equal(s.conversationMessage, '');
+  assert.ok(['', 'Sign-in stopped while you were away. Start it again.'].includes(s.conversationMessage));
   assert.equal(s.enteredPassword, '');
 }
 
@@ -448,10 +449,34 @@ recovery.line({ type: 'result', success: false });
 recovery.exit(1);
 assert.equal(s.conversationMessage, 'The server refused it.\nPIN change failed; sign in to check or retry recovery.');
 assert.equal(s.conversationError, true);
+// Himmelblau says why as ordinary text (a security key that failed); that stays as well.
+s = harness();
+s.beginPinRecovery();
+recovery = s.pinRecovery;
+recovery.running = true;
+recovery.line({ type: 'info', text: 'Entra Id Fido authentication failed.' });
+recovery.line({ type: 'result', success: false });
+recovery.exit(1);
+assert.equal(s.conversationMessage, 'Entra Id Fido authentication failed.\nPIN change failed; sign in to check or retry recovery.');
+assert.equal(s.conversationError, true);
 // None of it comes back with the next sign-in's failure.
 s.submitPassword('dummy-pin');
 s.passwordPam.complete(1);
 assert.equal(s.conversationMessage, '');
+
+// A sign-in dropped at a prompt says so, or the rest of a code would be typed as a PIN.
+for (const blankFirst of [false, true]) {
+  s = harness();
+  s.submitPassword('dummy-pin');
+  s.passwordPam.ask('PIN: ');
+  s.passwordPam.ask('Code: ', true);
+  s.enteredPassword = '42';
+  if (blankFirst) s.runBlank();
+  s.noteSleepRequested();
+  assert.equal(s.enteredPassword, '');
+  assert.equal(s.awaitingResponse, false);
+  assert.equal(s.conversationMessage, 'Sign-in stopped while you were away. Start it again.');
+}
 
 // Suspending stops a PIN change, at a prompt or before it: whoever wakes the machine
 // must not be asked for the new PIN.
@@ -467,11 +492,54 @@ for (const line of [{ type: 'prompt', visible: false, text: 'New PIN:' }, { type
   assert.equal(recovery.stdinEnabled, false);
   assert.equal(s.awaitingResponse, false);
   assert.equal(s.enteredPassword, '');
+  assert.match(s.conversationMessage, /^PIN change stopped/);
   recovery.line({ type: 'prompt', visible: false, text: 'New PIN:' });
   assert.equal(s.awaitingResponse, false);
   s.submitPassword('dummy-new');
   assert.deepEqual(recovery.writes, []);
 }
+
+// What was typed but not sent goes when the display blanks or the machine sleeps, so
+// Enter alone can't unlock for whoever comes next, before any prompt or at one.
+for (const leave of ['runBlank', 'noteSleepRequested']) {
+  s = harness();
+  s.enteredPassword = 'dummy-pin';
+  s[leave]();
+  assert.equal(s.enteredPassword, '');
+  // Whoever goes on typing the rest of it is told, until they send something.
+  assert.equal(s.conversationMessage, 'Cleared when the display turned off. Type it again from the start.');
+  s.submitPassword(s.enteredPassword);
+  assert.equal(s.passwordPam.starts, 0);
+}
+// The Enter meant for the erased text isn't an empty answer; the prompt still takes one.
+s = harness();
+s.runBlank();
+assert.equal(s.conversationMessage, ''); // Nothing typed, nothing to say.
+s.submitPassword('dummy-pin');
+s.passwordPam.ask('PIN: ');
+s.passwordPam.say('Number: 76');
+s.heldMessage.running && s.heldMessage.triggered();
+s.passwordPam.ask('Code: ', true);
+s.enteredPassword = '4242';
+s.runBlank();
+s.runBlank(); // Blanking again changes nothing.
+s.enteredPassword = '42';
+s.runBlank(); // Nor does erasing again say it twice.
+assert.equal(s.conversationMessage, 'Cleared when the display turned off. Type it again from the start.\nNumber: 76');
+assert.equal(s.enteredPassword, '');
+assert.equal(s.awaitingResponse, true);
+s.submitPassword('');
+assert.deepEqual(s.passwordPam.replies, ['dummy-pin']);
+s.submitPassword('');
+assert.deepEqual(s.passwordPam.replies, ['dummy-pin', '']);
+// A prompt that comes later takes Enter alone at once.
+s.passwordPam.ask('Code: ', true);
+s.enteredPassword = '4242';
+s.runBlank();
+s.submitPassword('4242');
+s.passwordPam.ask('Touch your key, then press Enter');
+s.submitPassword('');
+assert.deepEqual(s.passwordPam.replies, ['dummy-pin', '', '4242', '']);
 
 // Enter alone answers a visible prompt, also once a blank has hidden the typing.
 s = harness();
@@ -511,6 +579,54 @@ assert.equal(s.unlocks, 0);
 assert.equal(s.pinRecoveryStopTimer.running, false);
 s.submitPassword('dummy-pin');
 assert.equal(s.passwordPam.starts, 1);
+
+// Once the helper has said how it ended, a suspend, Esc or timeout can't turn that into a
+// cancelled one. It is stopped if it doesn't exit, and then counts as failed.
+for (const end of ['noteSleepRequested', 'cancelPasswordAttempt']) {
+  s = harness();
+  s.beginPinRecovery();
+  recovery = s.pinRecovery;
+  recovery.running = true;
+  recovery.line({ type: 'result', success: true });
+  assert.equal(s.pinRecoveryStopTimer.running, true);
+  s[end]();
+  recovery.exit(0);
+  assert.equal(s.lastRecoveryResult, 'success');
+  assert.match(s.conversationMessage, /PIN updated/);
+  assert.equal(s.recoveryBackoffMs, 0);
+  assert.equal(s.pinRecoveryStopTimer.running, false);
+}
+// Nor can an unlock (a fingerprint); its message and clean-up stay out of the next lock.
+for (const [success, result] of [[true, 'success'], [false, 'failed']]) {
+  s = harness();
+  s.beginPinRecovery();
+  recovery = s.pinRecovery;
+  recovery.running = true;
+  recovery.line({ type: 'result', success });
+  s.finishUnlock();
+  s.lockRequested = true;
+  s.resetAuthenticationState();
+  s.enteredPassword = 'new-attempt';
+  recovery.exit(success ? 0 : 1);
+  assert.equal(s.lastRecoveryResult, result);
+  assert.equal(s.enteredPassword, 'new-attempt');
+  assert.equal(s.conversationMessage, '');
+  assert.equal(s.recoveryBackoffMs, 0);
+  assert.equal(s.pinRecovery, null);
+  s.submitPassword('dummy-pin');
+  assert.equal(s.passwordPam.starts, 1);
+}
+s = harness();
+s.beginPinRecovery();
+recovery = s.pinRecovery;
+recovery.running = true;
+recovery.line({ type: 'result', success: true });
+s.escalatePinRecoveryStop();
+s.escalatePinRecoveryStop();
+assert.deepEqual(recovery.signals, [15, 9]);
+recovery.exit(9);
+assert.equal(s.lastRecoveryResult, 'failed');
+assert.equal(s.authenticatingPassword, false);
 
 // However a PIN change ends, half-typed text never stays in the field for the next sign-in.
 for (const end of [
@@ -553,6 +669,18 @@ s.enteredPassword = 'new-attempt';
 recovery.exit(1);
 assert.equal(s.enteredPassword, 'new-attempt');
 assert.equal(s.pinRecovery, null);
+// Nor does it hold up a PIN change in the new lock: the unlock cleared the wait.
+assert.equal(s.recoveryBackoffMs, 0);
+s.beginPinRecovery();
+assert.notEqual(s.pinRecovery, null);
+// Locked again without an unlock, the wait stays.
+s = harness();
+s.beginPinRecovery();
+recovery = s.pinRecovery;
+recovery.running = true;
+s.noteSleepRequested();
+recovery.exit(1);
+assert.equal(s.recoveryBackoffMs, 30000);
 
 // The helper sends at most 256 messages; its result line is not one of them.
 s = harness();
@@ -796,7 +924,18 @@ assert.equal(k.recoveries, 1);
 // Under the field: a prompt that doesn't fit in it, then the latest lines there is room for.
 assert.equal(k.latestLines('', 'Number: 76\nWaiting', 2, 20), 'Number: 76\nWaiting');
 assert.equal(k.latestLines('Code:', 'a\nthis one takes two rows\nkey', 4, 20), 'Code:\nthis one takes two rows\nkey');
-assert.equal(k.latestLines('Code:', 'a\nb', 1, 20), 'Code:\nb');
+// Short of room, the latest line (a number to match) comes before the prompt, whose last
+// line the field shows anyway.
+assert.equal(k.latestLines('Code:', 'a\nb', 1, 20), 'b');
+assert.equal(k.latestLines('Setup key: 1\nCode:', 'a\nb', 2, 20), 'Code:\nb');
+assert.equal(k.latestLines('Setup key: 1\nCode:', '', 1, 20), 'Setup key: 1\nCode:');
+// A word that doesn't fit goes to the next row whole: 38 characters in three rows of 20.
+assert.equal(k.latestLines('Approve for ContosoInternational using', 'Number: 76', 3, 20), 'Number: 76');
+assert.equal(k.latestLines('Approve for ContosoInternational using', 'Number: 76', 4, 20), 'Approve for ContosoInternational using\nNumber: 76');
+assert.equal(k.latestLines('x'.repeat(41), 'Number: 76', 3, 20), 'Number: 76'); // Too long for any row.
+assert.equal(k.latestLines('x'.repeat(41), 'Number: 76', 4, 20), `${'x'.repeat(41)}\nNumber: 76`);
+// A screen that has no width yet must not hang the lock.
+for (const columns of [0, -8, 0.5, NaN]) assert.match(k.latestLines('Code:', 'Number: 76', 3, columns), /Number: 76$/);
 
 // Contracts with the companion, with PamContext and with the PAM text rendering.
 assert.match(service, /path: "\/etc\/pam.d\/omarchy-himmelblau-lock-password"/);

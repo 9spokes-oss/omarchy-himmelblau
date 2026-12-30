@@ -17,6 +17,12 @@ Himmelblau's messages, and a script stood in for the PIN change helper.
   before the machine slept. The screen stayed locked both times.
 - A failed PIN reset keeps the reason PAM gave. With the real lock service back, a wrong
   password was refused and the right one unlocked.
+- With what a later review found also fixed: a password typed but not sent was erased when the
+  display blanked, so Enter alone no longer unlocked, and half of one was erased with a note to
+  start again. A lock request dropped a sign-in at a prompt and said so. A PIN reset that had
+  reported success stayed a success when a lock request came before the helper exited.
+- With 640x400 logical pixels and one free line, the number to match won over a long prompt and
+  over that note.
 - Not covered: how the lock looks after a resume (the VM's display stayed off, with virtio-gpu
   errors in the kernel log), an Entra sign-in or PIN reset, Omarchy 4.6.3, and more than one
   screen.
@@ -100,7 +106,8 @@ What 4.6 changed and what carried over:
   from v4.6.0 (`6b6da2112e2a08afdd92313d41f02ba011beeaa1`) plus Omarchy's
   login screen changes (`login/generate.py`, `assets/login-screen.patch`; its commit
   `f1571f2e2`, with what that adds to `Password.qml` kept in `Splash.qml`, so that
-  `Password.qml` stays a link to Omarchy's). `assets/login-last-user.patch`, the
+  `Password.qml` stays a link to Omarchy's, and with a long prompt giving way to PAM's
+  latest line where there is no room for both). `assets/login-last-user.patch`, the
   companion's own, then prefills the account the last successful sign-in used.
 - **nsswitch.** Reinstalling `omarchy-settings` copies Omarchy's own
   `/etc/nsswitch.conf` over Himmelblau's entries. The `restore-nss` pacman hook puts

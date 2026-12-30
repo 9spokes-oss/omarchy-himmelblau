@@ -34,7 +34,34 @@
    signal passwordTextEdited(string password)
    signal clearFailureRequested()
    signal wakeRequested()
-@@ -292,7 +301,11 @@
+@@ -83,11 +92,24 @@
+   }
+ 
+   // The prompt and as many of the message's last lines as fit in `rows`, with
+-  // about `columns` characters to a row before a line wraps.
++  // about `columns` characters to a row, whole words. Short of room, the
++  // prompt gives way to the message's last line (a number to match).
+   function latestLines(prompt, message, rows, columns) {
+-    var taken = line => Math.max(1, Math.ceil(line.length / columns))
++    var taken = line => {
++      let rows = 1, used = 0
++      for (let word of line.split(" ")) {
++        if (used > 0 && used + 1 + word.length > columns) { rows++; used = 0 }
++        used += (used > 0 ? 1 : 0) + word.length
++        // Never a loop: a screen can have no width yet.
++        const over = Math.ceil(used / Math.max(1, columns)) - 1
++        if (over > 0) { rows += over; used -= over * Math.max(1, columns) }
++      }
++      return rows
++    }
+     var asked = prompt === "" ? [] : prompt.split("\n")
+     var lines = message === "" ? [] : message.split("\n")
++    var needed = () => asked.concat(lines.slice(-1)).reduce((sum, line) => sum + taken(line), 0)
++    while (lines.length > 0 && asked.length > 0 && needed() > rows) asked.shift()
+     var left = asked.reduce((sum, line) => sum - taken(line), rows)
+     var first = lines.length
+     while (first > 0 && (left -= taken(lines[first - 1])) >= 0) first--
+@@ -292,7 +314,11 @@
              event.accepted = true
              return
            }
@@ -47,7 +74,7 @@
              root.cancelRequested()
              event.accepted = true
            } else if (event.key === Qt.Key_Escape || (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U)) {
-@@ -360,6 +373,7 @@
+@@ -360,6 +386,7 @@
      // What PAM said without asking: touch your key, the number to match on
      // your phone, why it refused.
      Text {
@@ -55,7 +82,7 @@
        objectName: "conversationMessage"
        textFormat: Text.PlainText
        anchors.top: fingerprintUnavailableNotice.visible ? fingerprintUnavailableNotice.bottom : inputField.bottom
-@@ -368,7 +382,7 @@
+@@ -368,7 +395,7 @@
        width: Math.min(parent.width - 80, root.fieldWidth * 2)
        visible: text.length > 0
        // The prompt, then as many of the latest lines as fit under it.
@@ -64,7 +91,7 @@
        text: root.latestLines(root.promptCut ? root.promptMessage : "", root.conversationMessage, room, width / (font.pixelSize * 0.62))
        color: root.conversationError ? Commons.Color.lock.textError : Commons.Color.lock.text
        font.family: Style.font.family
-@@ -378,5 +392,42 @@
+@@ -378,5 +405,42 @@
        elide: Text.ElideRight
        horizontalAlignment: Text.AlignHCenter
      }

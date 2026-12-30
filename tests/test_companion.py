@@ -1304,7 +1304,7 @@ class CompanionTest(unittest.TestCase):
         # (assets/login-last-user.patch; tests/greeter-conversation.mjs).
         self.assertEqual(digests, {
             'ui/greeter.qml': '34cf6c0cb8eedbd77c5aae094327e0c63d663bf2515ad5fc53ac3a588eac4a2c',
-            'ui/Splash.qml': '5c803fb076913198fa25341a3c4d1881db1dbadc49e9955579eeb5a339540e69'})
+            'ui/Splash.qml': '95226c4b39b18f86d6267571311d5149601250d8adba267c40049ede0dd173c8'})
         pins = dict(reversed(line.split('  ')) for line in (ROOT / 'login/upstream.sha256').read_text().splitlines())
         self.assertEqual(sorted(pins), ['greeter', 'greeter.lua', *sorted(
             f'ui/{name}.qml' for name in ('Eye', 'Keyboard', 'Layouts', 'Lock', 'Logo', 'Password', 'Splash',
